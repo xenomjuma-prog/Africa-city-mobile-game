@@ -7,6 +7,7 @@ import { GameHUD } from './components/GameHUD/GameHUD';
 import { MainMenu } from './components/Menus/MainMenu';
 import { PauseMenu, type PauseTab, type ShopSubTab } from './components/Menus/PauseMenu';
 import { GameEngine } from './game/engine/GameEngine';
+import { useAppUpdate, UpdateBanner } from './hooks/useAppUpdate';
 
 const CharacterShowcaseModal = lazy(
   () => import('./components/Showcase/CharacterShowcaseModal'),
@@ -44,6 +45,7 @@ export default function App() {
   const [sprintToggled, setSprintToggled] = useState(false);
 
   const isOnline = useOnlineStatus();
+  const updateState = useAppUpdate();
   const [aiConfigured, setAiConfigured] = useState(true);
   const [hasSave, setHasSave] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
@@ -364,6 +366,7 @@ export default function App() {
 
   return (
     <div className="relative h-dvh w-dvw overflow-hidden bg-[#0d1117]">
+      <UpdateBanner updateState={updateState} />
       {/* Isolated WebGL mount container (never torn down by React HUD updates) */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 

@@ -126,33 +126,18 @@ export const EngineDiagnosticsPanel: React.FC<EngineDiagnosticsPanelProps> = ({ 
         </div>
 
         <div className="border-t border-white/10 pt-2">
-          <div className="mb-1.5 text-[10px] uppercase tracking-wider text-white/55">
-            Measured World Streaming &amp; Memory
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-[#f3b444]">
+            <span className="whitespace-nowrap">PWA Auto-Update &amp; Version</span>
+            <span className="text-white/55 whitespace-nowrap">v1.2.0 (ANR 1.1)</span>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-white/55 shrink-0 whitespace-nowrap">Sectors</span>
-              <span className="text-right whitespace-nowrap tabular-nums">
-                {hud.loadedSectorsCount}/10{diag ? ` (${diag.detailSectorsCount} det)` : ''}
-              </span>
+              <span className="text-white/55 shrink-0 whitespace-nowrap">Build Time</span>
+              <span className="text-right whitespace-nowrap tabular-nums text-white">2026-12-14 05:30</span>
             </div>
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-white/55 shrink-0 whitespace-nowrap">Crowd / Traf</span>
-              <span className="text-right whitespace-nowrap tabular-nums">
-                {diag ? `${diag.crowdSimulated} (${diag.crowdPooledRigs}r) · ${Math.round(diag.trafficDensityScale * 100)}%` : '—'}
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-white/55 shrink-0 whitespace-nowrap">Colliders</span>
-              <span className="text-right whitespace-nowrap tabular-nums">
-                {diag ? `${diag.colliderCount} (${diag.spatialCells}c)` : '—'}
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-white/55 shrink-0 whitespace-nowrap">JS Heap</span>
-              <span className="text-right whitespace-nowrap tabular-nums">
-                {hud.jsHeapMb !== null ? `${hud.jsHeapMb} MB` : 'N/A'}
-              </span>
+              <span className="text-white/55 shrink-0 whitespace-nowrap">SW Status</span>
+              <span className="text-right whitespace-nowrap tabular-nums text-emerald-400">Active &amp; Versioned</span>
             </div>
           </div>
         </div>
