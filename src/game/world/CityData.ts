@@ -1139,8 +1139,8 @@ export function isOnExpandedRoad(x: number, z: number): boolean {
 }
 
 export const PLAYER_SPAWN = {
-  x: -14,
-  y: 0,
-  z: -12,
-  yaw: Math.PI * 0.78, // Facing David & Uhuru Plaza / Mji Mkuu Tower
+  x: 52,
+  y: 0.14,
+  z: 104,
+  yaw: Math.PI * 0.25, // Facing Malik at Central Grand Station concourse
 };

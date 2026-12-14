@@ -237,17 +237,37 @@ export default function App() {
     };
   }, []);
 
+  const isLegacySave = Boolean(
+    hasSave &&
+      savedDataRef.current &&
+      (savedDataRef.current.activeMissionId.startsWith('m0') ||
+        savedDataRef.current.activeMissionId.startsWith('m1') ||
+        savedDataRef.current.completedMissionIds.some((id) => id.startsWith('m0') || id.startsWith('m1'))) &&
+      !savedDataRef.current.completedMissionIds.some((id) => id.startsWith('chron_'))
+  );
+
   const handlePlay = () => {
     const eng = engineRef.current;
     if (!eng) return;
     eng.unlockAudio();
     setMenuSettingsOpen(false);
     if (!hasSave) {
-      eng.startCutscene('intro_movie');
+      eng.startCutscene('chronicles_game_intro');
       return;
     }
     setMode('playing');
     eng.setMode('playing');
+  };
+
+  const handleStartChroniclesFromLegacy = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.unlockAudio();
+    setMenuSettingsOpen(false);
+    eng.startChroniclesCampaign();
+    const data = eng.exportSaveData();
+    savedDataRef.current = data;
+    void SaveService.saveGame(data);
   };
 
   const handleWatchIntro = () => {
@@ -255,7 +275,7 @@ export default function App() {
     if (!eng) return;
     eng.unlockAudio();
     setMenuSettingsOpen(false);
-    eng.replayIntroMovie();
+    eng.startCutscene('chronicles_game_intro');
   };
 
   const handleNewGame = async () => {
@@ -272,7 +292,7 @@ export default function App() {
     eng.setTouchSprint(false);
     eng.loadSaveData(fresh);
     setMenuSettingsOpen(false);
-    eng.startCutscene('intro_movie');
+    eng.startCutscene('chronicles_game_intro');
   };
 
   const handleSave = async () => {
@@ -393,11 +413,13 @@ export default function App() {
           hasSave={hasSave}
           savedAtLabel={formatSavedTime(lastSavedAt)}
           isOnline={isOnline}
+          isLegacySave={isLegacySave}
           onPlay={handlePlay}
           onWatchIntro={handleWatchIntro}
           onNewGame={() => void handleNewGame()}
           onOpenSettings={() => setMenuSettingsOpen(true)}
           onOpenCharacters={() => setShowcaseOpen(true)}
+          onStartChroniclesFromLegacy={handleStartChroniclesFromLegacy}
         />
       )}
 

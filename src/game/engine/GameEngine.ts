@@ -1699,7 +1699,32 @@ export class GameEngine {
   }
 
   replayIntroMovie(): void {
-    this.startCutscene('intro_movie');
+    this.startCutscene('chronicles_game_intro');
+  }
+
+  startChroniclesCampaign(): void {
+    if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
+      this.exitActiveTransport(true);
+    }
+    if (this.activeInterior) {
+      this.exitInterior(true);
+    }
+    if (this.vehicles.activeVehicle) {
+      this.vehicles.exitVehicle(this.collisions);
+      this.player.hiddenInCar = false;
+      this.player.ridingBike = false;
+      this.player.rig.root.rotation.order = 'XYZ';
+      this.ownedNganyaMusicOn = false;
+      this.audio.setNganyaMusic(false);
+    }
+    this.selectMission('chron_s1_01');
+    this.player.teleport(52, 104, Math.PI * 0.25, 0.14);
+    this.dayNight.setTime(7.5);
+    this.streamedDistricts = [
+      ...this.city.expansion.updateStreaming(52, 104, this.effectiveQuality, 0, this.viewDistanceScale),
+    ];
+    this.triggerAutoSave();
+    this.startCutscene('chronicles_game_intro');
   }
 
   replayFinaleForEnding(): void {
