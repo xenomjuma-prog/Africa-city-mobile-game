@@ -32,6 +32,11 @@ const ALL_NPC_IDS: NpcId[] = [
   'baraka',
   'grace',
   'omar',
+  'malik',
+  'nadia',
+  'victor',
+  'kito',
+  'mama_zawadi',
 ];
 
 const VALID_DISTRICTS = new Set<DistrictId>([

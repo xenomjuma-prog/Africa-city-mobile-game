@@ -57,6 +57,11 @@ export function createDefaultRelationships(): Record<NpcId, number> {
     baraka: 0,
     grace: 5,
     omar: 25,
+    malik: 15,
+    nadia: 25,
+    victor: -10,
+    kito: 35,
+    mama_zawadi: 20,
   };
 }
 
@@ -353,6 +358,53 @@ export const DECISIONS: Record<DecisionId, DecisionDef> = {
           speaker: 'Baraka Mwangi',
           speakerId: 'baraka',
           text: 'Smartest move in ten years. Nobody hangs, nobody gets evicted, and everyone remembers who holds the tide.',
+        },
+      },
+    ],
+  },
+
+  dec_saga_s1: {
+    id: 'dec_saga_s1',
+    chapter: 1,
+    missionId: 'saga_s1_04',
+    title: 'Season 1 Decision · The Westlands Partnership',
+    prompt:
+      'Property developer Victor Mbele offers Juma a lucrative equity stake in the Westlands redevelopment tower. Meanwhile, transport entrepreneur Malik and adviser Nadia urge Juma to protect independent transport corridors.',
+    stakes: 'Your choice sets the tone for Season 2 and shapes corporate versus community alignment.',
+    speakerId: 'victor',
+    options: [
+      {
+        id: 'partner_victor',
+        label: 'Partner with Victor Mbele (Westlands Development)',
+        summary: 'Accept Victor’s capital injection and corporate partnership in the new Westlands tower.',
+        consequenceHint: '+KSh 5,500 advance · Victor Mbele ally · Malik & Nadia grow cautious',
+        accentColor: '#f59e0b',
+        cashDelta: 5500,
+        xpDelta: 180,
+        relationshipDeltas: { victor: 30, malik: -20, nadia: -15, amina: -10 },
+        outcomeTag: 'Partnered with Victor Mbele',
+        recapText: 'You aligned with Victor Mbele, securing elite backing in Westlands while distancing yourself from Malik’s independent transit syndicate.',
+        followupLine: {
+          speaker: 'Victor Mbele',
+          speakerId: 'victor',
+          text: 'Sensible choice, Juma. Steel and glass wait for no one in Mji Mkuu. Let’s build the future together.',
+        },
+      },
+      {
+        id: 'partner_malik_nadia',
+        label: 'Stand with Malik & Nadia (Independent Transport)',
+        summary: 'Reject Victor’s corporate buyout and commit to Nadia’s business advisory and Malik’s regional transport network.',
+        consequenceHint: '+KSh 3,000 advance · Malik, Nadia & Amina loyal · Victor Mbele turns cold',
+        accentColor: '#4ade80',
+        cashDelta: 3000,
+        xpDelta: 200,
+        relationshipDeltas: { malik: 30, nadia: 28, amina: 20, victor: -28 },
+        outcomeTag: 'Backed Malik & Nadia',
+        recapText: 'You declined Victor’s corporate offer, uniting with Malik and Nadia to keep Mji Mkuu’s transport corridors in local hands.',
+        followupLine: {
+          speaker: 'Malik',
+          speakerId: 'malik',
+          text: 'That’s the spirit, bro. Real growth doesn’t pave over the people who ride every morning.',
         },
       },
     ],
@@ -956,3 +1008,119 @@ export function buildEndingCutscene(endingId: EndingId): CutsceneDef {
     ],
   };
 }
+
+export interface SagaSeasonDef {
+  seasonNumber: number;
+  title: string;
+  subtitle: string;
+  summary: string;
+  focusCharacters: NpcId[];
+  missionRange: string;
+}
+
+export const MJI_MKUU_SAGA_SEASONS: SagaSeasonDef[] = [
+  {
+    seasonNumber: 1,
+    title: 'The City Never Sleeps',
+    subtitle: 'Mji Mkuu Reborn',
+    summary: 'Juma returns to the changing metropolis. Introduce new characters, business opportunities, personal relationships, and the central mystery of the Westlands redevelopment.',
+    focusCharacters: ['amina', 'malik', 'nadia', 'neema'],
+    missionRange: 'Missions 01–15',
+  },
+  {
+    seasonNumber: 2,
+    title: 'The New Kings',
+    subtitle: 'Commercial Ambition & Boardrooms',
+    summary: 'Property development, transport expansion, and corporate competition. Juma navigates relationships with powerful business figures like Victor Mbele and Hassan Karanja.',
+    focusCharacters: ['victor', 'hassan', 'nadia', 'zuri'],
+    missionRange: 'Missions 16–32',
+  },
+  {
+    seasonNumber: 3,
+    title: 'Broken Alliances',
+    subtitle: 'Trust & Betrayal',
+    summary: 'Friendships and partnerships are tested under financial pressure. Previous decisions create new complications as characters take opposing sides.',
+    focusCharacters: ['kito', 'amina', 'brian', 'malik'],
+    missionRange: 'Missions 33–50',
+  },
+  {
+    seasonNumber: 4,
+    title: 'The Underground Network',
+    subtitle: 'Hidden Conspiracies',
+    summary: 'Juma uncovers hidden connections between the city’s major development projects, municipal shell accounts, and unresolved events from his past.',
+    focusCharacters: ['baraka', 'grace', 'omar', 'neema'],
+    missionRange: 'Missions 51–68',
+  },
+  {
+    seasonNumber: 5,
+    title: 'The Price of Success',
+    subtitle: 'Personal Responsibility',
+    summary: 'Juma faces the heavy consequences of his ambitions. Business opportunities become complex, and personal responsibilities demand immediate attention.',
+    focusCharacters: ['nadia', 'david', 'amina', 'kito'],
+    missionRange: 'Missions 69–85',
+  },
+  {
+    seasonNumber: 6,
+    title: 'The Fall of Mji Mkuu',
+    subtitle: 'City Crisis',
+    summary: 'A major municipal crisis threatens businesses, communities, and key relationships. The player’s earlier decisions directly influence how the crisis unfolds.',
+    focusCharacters: ['mama_zawadi', 'hassan', 'victor', 'zuri'],
+    missionRange: 'Missions 86–100',
+  },
+  {
+    seasonNumber: 7,
+    title: 'The Final Alliance',
+    subtitle: 'Convergence',
+    summary: 'Old characters return and previous storylines connect. Juma must decide which people and interests he can truly trust before dawn breaks.',
+    focusCharacters: ['omar', 'david', 'grace', 'baraka'],
+    missionRange: 'Missions 101–112',
+  },
+  {
+    seasonNumber: 8,
+    title: 'The Last Crown',
+    subtitle: 'Series Finale',
+    summary: 'The main story reaches its epic conclusion. Major mysteries are resolved, and earlier choices determine the final ending the player earns.',
+    focusCharacters: ['hassan', 'neema', 'amina', 'zuri'],
+    missionRange: 'Missions 113–120',
+  },
+];
+
+export interface ContinuationCampaignDef {
+  id: 'campaign_people' | 'campaign_empire' | 'campaign_shadow';
+  unlockedAfterEnding: EndingId;
+  title: string;
+  tagline: string;
+  description: string;
+  missionCount: string;
+  focusThemes: string[];
+}
+
+export const CONTINUATION_CAMPAIGNS: ContinuationCampaignDef[] = [
+  {
+    id: 'campaign_people',
+    unlockedAfterEnding: 'ending_people',
+    title: 'The People’s City',
+    tagline: 'Leadership, Community Trust & Shared Prosperity',
+    description: 'Unlocked after Ending I. Focuses on community leadership, municipal land trusts, neighbourhood improvement projects, and public partnerships across Soko and Duka Row.',
+    missionCount: '25–35 Exclusive Missions',
+    focusThemes: ['Community Leadership', 'Development Projects', 'Public Trust', 'Neighbourhood Improvement'],
+  },
+  {
+    id: 'campaign_empire',
+    unlockedAfterEnding: 'ending_empire',
+    title: 'The Empire of Mji Mkuu',
+    tagline: 'Corporate Power, Boardroom Dominance & Investment',
+    description: 'Unlocked after Ending II. Focuses on corporate ownership, high-stakes competition in Westlands and Upper Hill, property development, and corporate partnerships.',
+    missionCount: '25–35 Exclusive Missions',
+    focusThemes: ['Business Ownership', 'Corporate Rivalries', 'Property Investment', 'Executive Power'],
+  },
+  {
+    id: 'campaign_shadow',
+    unlockedAfterEnding: 'ending_shadow',
+    title: 'Shadows Over Mji Mkuu',
+    tagline: 'Investigative Mysteries, Harbor Secrets & Silent Truces',
+    description: 'Unlocked after Ending III. Focuses on uncovering hidden relationships, investigating maritime secrets, working with fixers like Baraka, and maintaining Pwani’s delicate peace.',
+    missionCount: '25–35 Exclusive Missions',
+    focusThemes: ['Investigative Secrets', 'Harbor Intrigues', 'Silent Truces', 'Underground Alliances'],
+  },
+];

@@ -30,14 +30,20 @@ export type NpcId =
   | 'zuri'
   | 'baraka'
   | 'grace'
-  | 'omar';
+  | 'omar'
+  | 'malik'
+  | 'nadia'
+  | 'victor'
+  | 'kito'
+  | 'mama_zawadi';
 
 export type DecisionId =
   | 'dec_loyalty'
   | 'dec_business'
   | 'dec_trust'
   | 'dec_david'
-  | 'dec_final';
+  | 'dec_final'
+  | 'dec_saga_s1';
 
 export type EndingId = 'ending_people' | 'ending_empire' | 'ending_shadow';
 
