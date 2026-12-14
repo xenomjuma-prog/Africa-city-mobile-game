@@ -1,0 +1,497 @@
+import {
+  DEFAULT_SETTINGS,
+  type DecisionId,
+  type DialogueMessage,
+  type DistrictId,
+  type EndingId,
+  type NpcId,
+  type SaveData,
+  type StoryState,
+} from '../game/types';
+import { createDefaultRelationships, createDefaultStoryState } from '../game/story/StoryCatalog';
+import { PLAYER_SPAWN } from '../game/world/CityData';
+
+const DB_NAME = 'africa-city-mji-mkuu-db';
+const DB_VERSION = 1;
+const STORE_SAVES = 'saves';
+const STORE_DIALOGUES = 'dialogues';
+const STORE_TTS = 'tts_audio';
+const PRIMARY_SLOT = 'slot_main';
+const FALLBACK_KEY = 'africa_city_save_v1';
+export const MAX_IDB_TTS_ENTRIES = 36;
+
+const ALL_NPC_IDS: NpcId[] = [
+  'david',
+  'brian',
+  'amina',
+  'kevin',
+  'wanjiku',
+  'neema',
+  'hassan',
+  'zuri',
+  'baraka',
+  'grace',
+  'omar',
+];
+
+const VALID_DISTRICTS = new Set<DistrictId>([
+  'cbd',
+  'residential',
+  'commercial',
+  'industrial',
+  'suburban',
+  'coastal',
+  'westlands',
+  'upper_hill',
+  'eastlands',
+  'university_north',
+]);
+
+const VALID_DECISIONS = new Set<DecisionId>([
+  'dec_loyalty',
+  'dec_business',
+  'dec_trust',
+  'dec_david',
+  'dec_final',
+]);
+
+const VALID_ENDINGS = new Set<EndingId>([
+  'ending_people',
+  'ending_empire',
+  'ending_shadow',
+]);
+
+interface StoredTtsEntry {
+  audio: string;
+  ts: number;
+}
+
+export function createDefaultSave(): SaveData {
+  return {
+    version: 2,
+    savedAt: Date.now(),
+    playerName: 'Juma',
+    playerPos: {
+      x: PLAYER_SPAWN.x,
+      y: 0.14,
+      z: PLAYER_SPAWN.z,
+      yaw: PLAYER_SPAWN.yaw,
+    },
+    currency: 2500,
+    xp: 0,
+    level: 1,
+    health: 100,
+    stamina: 100,
+    equippedOutfitId: 'starter_tee',
+    ownedOutfitIds: ['starter_tee'],
+    ownedVehicleIds: ['sedan'],
+    activeMissionId: 'm01_welcome',
+    completedMissionIds: [],
+    missionProgress: {},
+    timeOfDayHours: 9.8,
+    settings: { ...DEFAULT_SETTINGS },
+    story: createDefaultStoryState(),
+    transportStats: {
+      trainRides: 0,
+      flightsCompleted: 0,
+      visitedStations: [],
+      matatuRides: 0,
+      visitedStages: [],
+    },
+    discoveredStreetIds: [],
+  };
+}
+
+let cachedDbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_SAVES)) db.createObjectStore(STORE_SAVES);
+        if (!db.objectStoreNames.contains(STORE_DIALOGUES)) db.createObjectStore(STORE_DIALOGUES);
+        if (!db.objectStoreNames.contains(STORE_TTS)) db.createObjectStore(STORE_TTS);
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          cachedDbPromise = null;
+        };
+        db.onclose = () => {
+          cachedDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        cachedDbPromise = null;
+        resolve(null);
+      };
+    } catch {
+      cachedDbPromise = null;
+      resolve(null);
+    }
+  });
+  return cachedDbPromise;
+}
+
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function sanitizeStoryState(raw: unknown, legacyCompletedIds: string[]): StoryState {
+  const def = createDefaultStoryState();
+  if (!raw || typeof raw !== 'object') {
+    // Migrate v1 saves cleanly: already-completed missions are marked rewarded to prevent duplicate cash/XP
+    return {
+      ...def,
+      rewardedMissionIds: [...new Set(legacyCompletedIds)],
+    };
+  }
+  const s = raw as Partial<StoryState>;
+
+  const decisions: Partial<Record<DecisionId, string>> = {};
+  if (s.decisions && typeof s.decisions === 'object') {
+    for (const [k, v] of Object.entries(s.decisions)) {
+      if (VALID_DECISIONS.has(k as DecisionId) && typeof v === 'string' && v.trim()) {
+        decisions[k as DecisionId] = v.trim().slice(0, 64);
+      }
+    }
+  }
+
+  const missionOutcomes: Record<string, string> = {};
+  if (s.missionOutcomes && typeof s.missionOutcomes === 'object') {
+    for (const [k, v] of Object.entries(s.missionOutcomes)) {
+      if (typeof v === 'string' && v.trim()) {
+        missionOutcomes[k.slice(0, 48)] = v.trim().slice(0, 120);
+      }
+    }
+  }
+
+  const baseRel = createDefaultRelationships();
+  if (s.relationships && typeof s.relationships === 'object') {
+    for (const id of ALL_NPC_IDS) {
+      const val = (s.relationships as Record<string, unknown>)[id];
+      if (isFiniteNum(val)) {
+        baseRel[id] = Math.max(-100, Math.min(100, Math.round(val)));
+      }
+    }
+  }
+
+  const visited = Array.isArray(s.visitedDistrictIds)
+    ? [...new Set(s.visitedDistrictIds.filter((d): d is DistrictId => VALID_DISTRICTS.has(d as DistrictId)))]
+    : ['cbd' as DistrictId];
+  if (!visited.includes('cbd')) visited.unshift('cbd');
+
+  const strArr = (val: unknown): string[] =>
+    Array.isArray(val) ? [...new Set(val.filter((x): x is string => typeof x === 'string'))] : [];
+
+  const unlockedEndings = Array.isArray(s.unlockedEndings)
+    ? [...new Set(s.unlockedEndings.filter((e): e is EndingId => VALID_ENDINGS.has(e as EndingId)))]
+    : [];
+
+  const completedEndingId =
+    typeof s.completedEndingId === 'string' && VALID_ENDINGS.has(s.completedEndingId as EndingId)
+      ? (s.completedEndingId as EndingId)
+      : null;
+
+  if (completedEndingId && !unlockedEndings.includes(completedEndingId)) {
+    unlockedEndings.push(completedEndingId);
+  }
+
+  const rewardedMissionIds = [...new Set([...strArr(s.rewardedMissionIds), ...legacyCompletedIds])];
+
+  return {
+    currentChapter: isFiniteNum(s.currentChapter)
+      ? Math.max(1, Math.min(4, Math.round(s.currentChapter)))
+      : 1,
+    decisions,
+    missionOutcomes,
+    relationships: baseRel,
+    visitedDistrictIds: visited,
+    discoveredSecrets: strArr(s.discoveredSecrets),
+    seenCinematics: strArr(s.seenCinematics),
+    rewardedMissionIds,
+    completedEndingId,
+    unlockedEndings,
+  };
+}
+
+export function sanitizeSaveData(raw: unknown): SaveData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<SaveData>;
+  if (!isFiniteNum(obj.currency)) return null;
+  const def = createDefaultSave();
+  const validPos =
+    obj.playerPos &&
+    typeof obj.playerPos === 'object' &&
+    isFiniteNum(obj.playerPos.x) &&
+    isFiniteNum(obj.playerPos.y) &&
+    isFiniteNum(obj.playerPos.z) &&
+    isFiniteNum(obj.playerPos.yaw)
+      ? {
+          x: Math.max(-488, Math.min(488, obj.playerPos.x)),
+          y: Math.max(0, Math.min(30, obj.playerPos.y)),
+          z: Math.max(-488, Math.min(488, obj.playerPos.z)),
+          yaw: obj.playerPos.yaw,
+        }
+      : def.playerPos;
+
+  const validStringArray = (val: unknown, fallback: string[]): string[] =>
+    Array.isArray(val) && val.every((x) => typeof x === 'string') && val.length > 0
+      ? [...new Set(val)]
+      : fallback;
+
+  const validVehicles = new Set(['sedan', 'taxi', 'suv', 'motorcycle', 'minibus', 'matatu', 'nganya', 'long_distance_matatu']);
+  const ownedVehicles = Array.isArray(obj.ownedVehicleIds)
+    ? obj.ownedVehicleIds.filter(
+        (v): v is SaveData['ownedVehicleIds'][number] =>
+          typeof v === 'string' && validVehicles.has(v)
+      )
+    : [];
+
+  const safeProgress: Record<string, string[]> = {};
+  if (obj.missionProgress && typeof obj.missionProgress === 'object' && !Array.isArray(obj.missionProgress)) {
+    for (const [k, v] of Object.entries(obj.missionProgress)) {
+      if (Array.isArray(v)) {
+        safeProgress[k] = v.filter((item): item is string => typeof item === 'string');
+      }
+    }
+  }
+
+  const completedMissionIds = Array.isArray(obj.completedMissionIds)
+    ? [...new Set(obj.completedMissionIds.filter((x): x is string => typeof x === 'string'))]
+    : def.completedMissionIds;
+
+  return {
+    ...def,
+    version: 2,
+    savedAt: isFiniteNum(obj.savedAt) ? obj.savedAt : def.savedAt,
+    playerName:
+      typeof obj.playerName === 'string' && obj.playerName.trim()
+        ? obj.playerName.trim().slice(0, 32)
+        : def.playerName,
+    playerPos: validPos,
+    currency: Math.max(0, Math.round(obj.currency)),
+    xp: isFiniteNum(obj.xp) ? Math.max(0, Math.round(obj.xp)) : def.xp,
+    level: isFiniteNum(obj.level) ? Math.max(1, Math.round(obj.level)) : def.level,
+    health: isFiniteNum(obj.health) ? Math.max(1, Math.min(100, Math.round(obj.health))) : def.health,
+    stamina: isFiniteNum(obj.stamina) ? Math.max(0, Math.min(100, Math.round(obj.stamina))) : def.stamina,
+    equippedOutfitId:
+      typeof obj.equippedOutfitId === 'string' && obj.equippedOutfitId
+        ? obj.equippedOutfitId
+        : def.equippedOutfitId,
+    ownedOutfitIds: validStringArray(obj.ownedOutfitIds, def.ownedOutfitIds),
+    ownedVehicleIds: ownedVehicles.length > 0 ? [...new Set(ownedVehicles)] : def.ownedVehicleIds,
+    activeMissionId:
+      typeof obj.activeMissionId === 'string' && obj.activeMissionId
+        ? obj.activeMissionId
+        : def.activeMissionId,
+    completedMissionIds,
+    missionProgress: safeProgress,
+    timeOfDayHours: isFiniteNum(obj.timeOfDayHours)
+      ? ((obj.timeOfDayHours % 24) + 24) % 24
+      : def.timeOfDayHours,
+    settings: sanitizeSettings(obj.settings),
+    story: sanitizeStoryState(obj.story, completedMissionIds),
+    transportStats: sanitizeTransportStats(obj.transportStats),
+    discoveredStreetIds: Array.isArray(obj.discoveredStreetIds)
+      ? [...new Set(obj.discoveredStreetIds.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))]
+      : [],
+  };
+}
+
+function sanitizeSettings(raw: unknown): SaveData['settings'] {
+  const s = raw && typeof raw === 'object' ? (raw as Partial<SaveData['settings']>) : {};
+  const merged = { ...DEFAULT_SETTINGS, ...s };
+  return {
+    ...merged,
+    anrEnabled: typeof merged.anrEnabled === 'boolean' ? merged.anrEnabled : DEFAULT_SETTINGS.anrEnabled,
+    anrTemporalEnabled:
+      typeof merged.anrTemporalEnabled === 'boolean'
+        ? merged.anrTemporalEnabled
+        : DEFAULT_SETTINGS.anrTemporalEnabled,
+    anrResolutionScale: isFiniteNum(merged.anrResolutionScale)
+      ? Math.max(0.55, Math.min(1.0, Math.round(merged.anrResolutionScale * 100) / 100))
+      : DEFAULT_SETTINGS.anrResolutionScale,
+    anrSharpness: isFiniteNum(merged.anrSharpness)
+      ? Math.max(0.0, Math.min(1.0, Math.round(merged.anrSharpness * 100) / 100))
+      : DEFAULT_SETTINGS.anrSharpness,
+  };
+}
+
+function sanitizeTransportStats(raw: unknown): NonNullable<SaveData['transportStats']> {
+  if (!raw || typeof raw !== 'object') {
+    return { trainRides: 0, flightsCompleted: 0, visitedStations: [], matatuRides: 0, visitedStages: [] };
+  }
+  const t = raw as Partial<NonNullable<SaveData['transportStats']>>;
+  const visitedStations = Array.isArray(t.visitedStations)
+    ? [...new Set(t.visitedStations.filter((s): s is string => typeof s === 'string' && s.length <= 40))]
+    : [];
+  const visitedStages = Array.isArray(t.visitedStages)
+    ? [...new Set(t.visitedStages.filter((s): s is string => typeof s === 'string' && s.length <= 64))]
+    : [];
+  return {
+    trainRides: isFiniteNum(t.trainRides) ? Math.max(0, Math.round(t.trainRides)) : 0,
+    flightsCompleted: isFiniteNum(t.flightsCompleted) ? Math.max(0, Math.round(t.flightsCompleted)) : 0,
+    visitedStations,
+    matatuRides: isFiniteNum(t.matatuRides) ? Math.max(0, Math.round(t.matatuRides)) : 0,
+    visitedStages,
+  };
+}
+
+async function idbGet<T>(store: string, key: string): Promise<T | null> {
+  const db = await openDB();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(store, 'readonly');
+      const req = tx.objectStore(store).get(key);
+      req.onsuccess = () => resolve((req.result as T) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPut<T>(store: string, key: string, value: T): Promise<boolean> {
+  const db = await openDB();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(store, 'readwrite');
+      tx.objectStore(store).put(value, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbDelete(store: string, key: string): Promise<void> {
+  const db = await openDB();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(store, 'readwrite');
+      tx.objectStore(store).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function pruneTtsCache(maxEntries: number): Promise<void> {
+  const db = await openDB();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_TTS, 'readwrite');
+      const store = tx.objectStore(STORE_TTS);
+      const entries: Array<{ key: IDBValidKey; ts: number }> = [];
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          const val = cursor.value as unknown;
+          const ts =
+            val && typeof val === 'object' && isFiniteNum((val as Partial<StoredTtsEntry>).ts)
+              ? (val as StoredTtsEntry).ts
+              : 0;
+          entries.push({ key: cursor.key, ts });
+          cursor.continue();
+        } else if (entries.length > maxEntries) {
+          entries.sort((a, b) => a.ts - b.ts);
+          const excess = entries.length - maxEntries;
+          for (let i = 0; i < excess; i++) {
+            store.delete(entries[i].key);
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export const SaveService = {
+  async hasSave(): Promise<boolean> {
+    const data = await this.loadGame();
+    return Boolean(data);
+  },
+
+  async loadGame(): Promise<SaveData | null> {
+    const fromIdb = await idbGet<unknown>(STORE_SAVES, PRIMARY_SLOT);
+    const sanitizedIdb = sanitizeSaveData(fromIdb);
+    if (sanitizedIdb) return sanitizedIdb;
+    try {
+      const raw = localStorage.getItem(FALLBACK_KEY);
+      if (raw) {
+        return sanitizeSaveData(JSON.parse(raw));
+      }
+    } catch {
+      // ignore malformed JSON or storage errors
+    }
+    return null;
+  },
+
+  async saveGame(data: SaveData): Promise<boolean> {
+    const payload: SaveData = { ...data, version: 2, savedAt: Date.now() };
+    const ok = await idbPut(STORE_SAVES, PRIMARY_SLOT, payload);
+    try {
+      localStorage.setItem(FALLBACK_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+    return ok;
+  },
+
+  async resetGame(): Promise<SaveData> {
+    await idbDelete(STORE_SAVES, PRIMARY_SLOT);
+    for (const id of ALL_NPC_IDS) {
+      await idbDelete(STORE_DIALOGUES, id);
+    }
+    try {
+      localStorage.removeItem(FALLBACK_KEY);
+    } catch {
+      // ignore
+    }
+    return createDefaultSave();
+  },
+
+  async loadDialogueHistory(npcId: string): Promise<DialogueMessage[]> {
+    const list = await idbGet<DialogueMessage[]>(STORE_DIALOGUES, npcId);
+    return Array.isArray(list) ? list : [];
+  },
+
+  async saveDialogueHistory(npcId: string, messages: DialogueMessage[]): Promise<void> {
+    await idbPut(STORE_DIALOGUES, npcId, messages.slice(-28));
+  },
+
+  async getCachedTtsAudio(key: string): Promise<string | null> {
+    const raw = await idbGet<unknown>(STORE_TTS, key);
+    if (typeof raw === 'string') return raw;
+    if (raw && typeof raw === 'object' && typeof (raw as Partial<StoredTtsEntry>).audio === 'string') {
+      return (raw as StoredTtsEntry).audio;
+    }
+    return null;
+  },
+
+  async cacheTtsAudio(key: string, base64Wav: string): Promise<void> {
+    const entry: StoredTtsEntry = { audio: base64Wav, ts: Date.now() };
+    const saved = await idbPut(STORE_TTS, key, entry);
+    if (saved) {
+      await pruneTtsCache(MAX_IDB_TTS_ENTRIES);
+    }
+  },
+};

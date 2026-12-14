@@ -1,0 +1,623 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// Shared server-side Gemini clients (never expose GEMINI_API_KEY to browser)
+const getApiKey = () => process.env.GEMINI_API_KEY?.trim() || '';
+
+let cachedApiKey = '';
+let aiClient: GoogleGenAI | null = null;
+let ttsClient: GoogleGenAI | null = null;
+let ttsQuotaUntilMs = 0;
+let ttsQuotaMessage =
+  'Daily Gemini voice quota reached on the free tier. Using subtitles until quota resets or a billing-enabled API key is selected in Settings > Secrets.';
+
+function syncApiKey(): string {
+  const key = getApiKey();
+  if (key !== cachedApiKey) {
+    cachedApiKey = key;
+    aiClient = null;
+    ttsClient = null;
+    ttsQuotaUntilMs = 0;
+  }
+  return key;
+}
+
+function getAi(): GoogleGenAI | null {
+  const key = syncApiKey();
+  if (!key) return null;
+  if (!aiClient) {
+    aiClient = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return aiClient;
+}
+
+function getTtsAi(): GoogleGenAI | null {
+  const key = syncApiKey();
+  if (!key) return null;
+  if (!ttsClient) {
+    // speechMetadata and speechConfig require v1beta on @google/genai >= 3.0.0
+    ttsClient = new GoogleGenAI({
+      apiKey: key,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return ttsClient;
+}
+
+interface ParsedGeminiError {
+  status: number;
+  code: 'QUOTA_EXHAUSTED' | 'AUTH_ERROR' | 'API_ERROR';
+  userMessage: string;
+  retryAfterSeconds: number | null;
+  isDailyQuota: boolean;
+  logSummary: string;
+}
+
+function parseRetryDurationSeconds(text: string): number | null {
+  const secMatch = text.match(/^(\d+(?:\.\d+)?)s$/i);
+  if (secMatch) return Math.ceil(Number(secMatch[1]));
+
+  const hmsMatch = text.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
+  if (hmsMatch) {
+    const h = Number(hmsMatch[1] || 0);
+    const m = Number(hmsMatch[2] || 0);
+    const s = Number(hmsMatch[3] || 0);
+    return Math.ceil(h * 3600 + m * 60 + s);
+  }
+  return null;
+}
+
+function parseGeminiError(err: unknown, kind: 'chat' | 'tts'): ParsedGeminiError {
+  const errorObj = err as { status?: number; code?: number; message?: string };
+  const rawMessage = typeof errorObj?.message === 'string' ? errorObj.message : String(err ?? '');
+
+  let parsedCode: number | undefined =
+    typeof errorObj?.status === 'number'
+      ? errorObj.status
+      : typeof errorObj?.code === 'number'
+      ? errorObj.code
+      : undefined;
+  let apiStatus = '';
+  let detailMessage = rawMessage;
+  let retryAfterSeconds: number | null = null;
+  let isDailyQuota = false;
+
+  const trimmed = rawMessage.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const payload = JSON.parse(trimmed) as {
+        error?: {
+          code?: number;
+          status?: string;
+          message?: string;
+          details?: Array<{
+            retryDelay?: string;
+            violations?: Array<{ quotaId?: string; description?: string }>;
+          }>;
+        };
+      };
+      const inner = payload.error;
+      if (inner) {
+        if (typeof inner.code === 'number') parsedCode = inner.code;
+        if (typeof inner.status === 'string') apiStatus = inner.status;
+        if (typeof inner.message === 'string') detailMessage = inner.message;
+        if (Array.isArray(inner.details)) {
+          for (const d of inner.details) {
+            if (typeof d?.retryDelay === 'string' && retryAfterSeconds === null) {
+              retryAfterSeconds = parseRetryDurationSeconds(d.retryDelay);
+            }
+            if (Array.isArray(d?.violations)) {
+              for (const v of d.violations) {
+                const combined = `${v?.quotaId || ''} ${v?.description || ''}`;
+                if (/PerDay|per day|FreeTier/i.test(combined)) {
+                  isDailyQuota = true;
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // keep raw text fallback
+    }
+  }
+
+  if (retryAfterSeconds === null) {
+    retryAfterSeconds = parseRetryDurationSeconds(detailMessage);
+  }
+  if (!isDailyQuota && /PerDay|requests per day|GenerateRequestsPerDay/i.test(detailMessage)) {
+    isDailyQuota = true;
+  }
+
+  const isQuota =
+    parsedCode === 429 ||
+    apiStatus === 'RESOURCE_EXHAUSTED' ||
+    /RESOURCE_EXHAUSTED|quota exceeded|rate limit/i.test(detailMessage);
+
+  if (isQuota) {
+    const userMessage =
+      kind === 'tts'
+        ? isDailyQuota
+          ? 'Daily Gemini voice quota reached on the free tier. Using subtitles until quota resets or a billing-enabled API key is selected in Settings > Secrets.'
+          : 'Gemini voice service is temporarily rate-limited. Using subtitles for now.'
+        : isDailyQuota
+        ? 'Daily Gemini dialogue quota reached on the free tier. Switch to offline lines or select a billing-enabled API key in Settings > Secrets.'
+        : 'Gemini dialogue is temporarily rate-limited. Please wait a moment and try again.';
+    const retryNote = retryAfterSeconds ? ` (retry in ~${retryAfterSeconds}s)` : '';
+    return {
+      status: 429,
+      code: 'QUOTA_EXHAUSTED',
+      userMessage,
+      retryAfterSeconds,
+      isDailyQuota,
+      logSummary: `429 RESOURCE_EXHAUSTED${isDailyQuota ? ' [daily free-tier limit]' : ''}${retryNote}`,
+    };
+  }
+
+  const isAuth =
+    parsedCode === 401 ||
+    parsedCode === 403 ||
+    apiStatus === 'PERMISSION_DENIED' ||
+    apiStatus === 'UNAUTHENTICATED' ||
+    /API_KEY_INVALID|API key not valid/i.test(detailMessage);
+
+  if (isAuth) {
+    const status = parsedCode === 401 ? 401 : 403;
+    return {
+      status,
+      code: 'AUTH_ERROR',
+      userMessage: 'Gemini API key is invalid or unauthorized. Check your key in Settings > Secrets.',
+      retryAfterSeconds: null,
+      isDailyQuota: false,
+      logSummary: `${status} ${apiStatus || 'AUTH_ERROR'}`,
+    };
+  }
+
+  const status =
+    typeof parsedCode === 'number' && parsedCode >= 400 && parsedCode < 600 ? parsedCode : 500;
+  const firstLine = detailMessage.split('\n')[0].trim().slice(0, 180);
+  const safeUserMessage =
+    status < 500 && firstLine && !firstLine.startsWith('{')
+      ? firstLine
+      : kind === 'tts'
+      ? 'Failed to synthesize NPC voice.'
+      : 'Failed to generate NPC dialogue.';
+
+  return {
+    status,
+    code: 'API_ERROR',
+    userMessage: safeUserMessage,
+    retryAfterSeconds: null,
+    isDailyQuota: false,
+    logSummary: `${status} ${apiStatus || 'ERROR'}: ${firstLine || 'Unknown error'}`,
+  };
+}
+
+interface NpcServerProfile {
+  name: string;
+  occupation: string;
+  personality: string;
+  background: string;
+  voiceName: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
+  voiceStyle: string;
+}
+
+const NPC_PROFILES: Record<string, NpcServerProfile> = {
+  brian: {
+    name: 'Brian',
+    occupation: 'Friendly Shopkeeper at Brian’s Duka',
+    personality: 'Warm, upbeat, entrepreneurial, mixes natural English, Kiswahili, and light Nairobi Sheng.',
+    background: 'Runs Brian’s Duka near the central plaza in Mji Mkuu, selling stylish urban outfits, kitenge shirts, cold sodas, and everyday essentials.',
+    voiceName: 'Puck',
+    voiceStyle: 'Friendly, enthusiastic young East African shopkeeper, warm smile in voice',
+  },
+  amina: {
+    name: 'Amina',
+    occupation: 'Restaurant Owner at Amina’s Kitchen',
+    personality: 'Generous, welcoming, proud of her cooking, motherly warmth with lively humor.',
+    background: 'Owns Amina’s Kitchen, famous across Mji Mkuu for nyama choma, spiced coastal pilau, chai tangawizi, and fresh mandazi.',
+    voiceName: 'Kore',
+    voiceStyle: 'Warm, expressive East African woman, welcoming restaurant host',
+  },
+  kevin: {
+    name: 'Kevin',
+    occupation: 'Taxi Operator at Central Taxi Rank',
+    personality: 'Street-smart, calm, witty, knows every shortcut, matatu route, and fuel station in town.',
+    background: 'Drives a yellow-stripe cab in Mji Mkuu’s Central District. Also helps newcomers find sedans, SUVs, and boda bodas around the city.',
+    voiceName: 'Charon',
+    voiceStyle: 'Relaxed, confident, street-smart East African taxi driver, deep conversational tone',
+  },
+  wanjiku: {
+    name: 'Wanjiku',
+    occupation: 'Fashion Designer & City Resident',
+    personality: 'Creative, observant, energetic, proud of Mji Mkuu’s modern architecture and jacaranda trees.',
+    background: 'Lives in Kilimani Heights apartments and frequents the Soko open-air market for fabrics and fresh fruit.',
+    voiceName: 'Zephyr',
+    voiceStyle: 'Bright, articulate, upbeat East African young woman',
+  },
+  david: {
+    name: 'David',
+    occupation: 'City Mentor & Mission Guide',
+    personality: 'Grounded, encouraging, sharp, welcoming to newcomers arriving in Mji Mkuu — quietly carrying guilt from a coerced signature ten years ago.',
+    background: 'Coordinates community intros from Uhuru Plaza beside Mji Mkuu Tower. Worked with Juma’s late uncle Samuel before Kibo Holdings absorbed the co-op.',
+    voiceName: 'Fenrir',
+    voiceStyle: 'Steady, authoritative yet warm East African mentor, clear cadence',
+  },
+  neema: {
+    name: 'Neema',
+    occupation: 'Investigative Journalist & Juma’s Sister',
+    personality: 'Fearless, articulate, sharp-witted, protective sister dedicated to public accountability.',
+    background: 'Runs Jacaranda Ridge Press in Karen-Ridge Suburbs, investigating Kibo Holdings’ eviction plans and the missing Jacaranda Ledger belonging to Uncle Samuel.',
+    voiceName: 'Zephyr',
+    voiceStyle: 'Sharp, determined, warm young East African investigative journalist',
+  },
+  hassan: {
+    name: 'Hassan Karanja',
+    occupation: 'CEO of Kibo Holdings',
+    personality: 'Charismatic, immaculate, persuasive corporate visionary who believes bold modernization justifies ruthless leverage.',
+    background: 'Leads Kibo Holdings from Westgate Commercial District’s golden glass tower. Wants to redevelop Duka Row and Soko Market for the Ring-Road expansion.',
+    voiceName: 'Fenrir',
+    voiceStyle: 'Smooth, commanding, cultured East African executive, unhurried confidence',
+  },
+  zuri: {
+    name: 'Zuri Odhiambo',
+    occupation: 'Director of Enterprise Freight Co-op',
+    personality: 'Direct, fearless, pragmatic engineer who speaks honestly and defends working-class drivers.',
+    background: 'Heads the independent Matatu & Freight Co-op in Enterprise Industrial District, keeping Samuel’s cooperative spirit alive against Kibo’s buyouts.',
+    voiceName: 'Kore',
+    voiceStyle: 'Confident, grounded, energetic East African woman engineer and leader',
+  },
+  baraka: {
+    name: 'Baraka Mwangi',
+    occupation: 'Harbor Broker & Coastal Fixer',
+    personality: 'Cool, enigmatic, poetic negotiator who favors quiet compromises and leverage over open conflict.',
+    background: 'Operates off Old Dhow Pier along Pwani Coastal Strip, tracking freight manifests between Enterprise siding and the Indian Ocean.',
+    voiceName: 'Charon',
+    voiceStyle: 'Smooth, relaxed, mysterious coastal East African negotiator',
+  },
+  grace: {
+    name: 'Inspector Grace',
+    occupation: 'Municipal Land & Customs Investigator',
+    personality: 'Composed, incorruptible, sharp prosecutor who demands hard documentary evidence.',
+    background: 'Leads the municipal taskforce at Westgate Civic Annex right across from Kibo Holdings, refusing bribes while hunting the original Jacaranda Ledger.',
+    voiceName: 'Kore',
+    voiceStyle: 'Firm, poised, professional East African investigator, crisp articulation',
+  },
+  omar: {
+    name: 'Omar Bakari',
+    occupation: 'Master Boatbuilder & Elder',
+    personality: 'Serene, poetic, wise Swahili craftsman steeped in coastal hospitality and memory.',
+    background: 'Lifelong friend of Juma’s late uncle Samuel. Carves wooden dhows in Pwani Coastal Strip near the Spice Café and guarded the locked cedar chest for ten years.',
+    voiceName: 'Puck',
+    voiceStyle: 'Gentle, warm, wise Swahili coastal elder with calm storytelling cadence',
+  },
+};
+
+// Simple in-memory TTS cache & in-flight deduplication to conserve latency and API quota
+const ttsCache = new Map<string, string>();
+const ttsInFlight = new Map<string, Promise<string>>();
+const MAX_TTS_CACHE = 80;
+
+const VALID_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+      if (req.path.startsWith('/api/')) {
+        return res.status(400).json({ error: 'Invalid JSON request body.' });
+      }
+      return res.status(400).send('Bad Request');
+    }
+    return next(err);
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, aiConfigured: Boolean(getApiKey()) });
+  });
+
+  app.post('/api/npc/chat', async (req, res) => {
+    try {
+      const { npcId, message, history, context } = req.body ?? {};
+      if (typeof npcId !== 'string' || !NPC_PROFILES[npcId]) {
+        return res.status(400).json({ error: 'Unknown NPC profile requested.' });
+      }
+      if (typeof message !== 'string' || message.trim().length === 0 || message.length > 500) {
+        return res.status(400).json({ error: 'Message must be between 1 and 500 characters.' });
+      }
+
+      const ai = getAi();
+      if (!ai) {
+        return res.status(503).json({
+          error: 'Gemini API key is not configured on the server.',
+          code: 'NO_API_KEY',
+        });
+      }
+
+      const cleanCtx = (v: unknown, fallback: string, maxLen = 64): string =>
+        typeof v === 'string' && v.trim()
+          ? v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen)
+          : fallback;
+
+      const profile = NPC_PROFILES[npcId];
+      const timeLabel = cleanCtx(context?.timeOfDay, 'Daytime', 24);
+      const weatherLabel = cleanCtx(context?.weather, 'Clear', 24);
+      const missionLabel = cleanCtx(context?.activeObjective, 'Exploring Mji Mkuu', 96);
+      const playerName = cleanCtx(context?.playerName, 'Juma', 32);
+      const rawCurrency = context?.currency;
+      const playerCurrency =
+        typeof rawCurrency === 'number' && Number.isFinite(rawCurrency)
+          ? Math.max(0, Math.min(100_000_000, Math.round(rawCurrency)))
+          : 2500;
+      const languageHint = cleanCtx(context?.language, 'auto', 16);
+      const storySummary = cleanCtx(context?.storySummary, '', 420);
+
+      const systemInstruction = [
+        `You are ${profile.name}, a ${profile.occupation} inside the fictional modern African city of Mji Mkuu (inspired by Nairobi & coastal Kenya) in the open-world story game AFRICA CITY.`,
+        `Personality: ${profile.personality}`,
+        `Background: ${profile.background}`,
+        `City knowledge (all 6 connected playable districts):`,
+        `- Central Business District (CBD): Uhuru Plaza & Mji Mkuu Tower (David), Brian's Duka (clothing & enterable interior), Amina's Kitchen (restaurant & interior), Central Taxi Rank (Kevin), Soko Open-Air Market (Wanjiku), Safari Petrol Station.`,
+        `- Kilimani Residential: Jacaranda-lined southern apartments (Kilimani Heights).`,
+        `- Westgate Commercial (West Highway): Kibo Holdings Tower (Hassan, enterable marble lobby), Westgate Galleria Mall, Savanna Grand Hotel, Benga Night Terrace, Civic Annex (Inspector Grace).`,
+        `- Enterprise Industrial (East Highway): Enterprise Freight Co-op (Zuri), Container Yard, Auto Garage (free tune-up/first aid), Highland Rail Siding, Warehouse Seven.`,
+        `- Karen-Ridge Suburbs (North Highway): Jacaranda Ridge Press (Neema, Juma's sister), Botanical Park, Highland Overlook.`,
+        `- Pwani Coastal Strip (South Highway): Oceanfront Promenade, Pwani Spice Café (Omar, enterable interior), Coral Beach, animated Indian Ocean, Old Dhow Pier (Baraka).`,
+        `Current live game context: Time is ${timeLabel}, weather is ${weatherLabel}. You are talking to ${playerName} (wallet: KSh ${playerCurrency}). Current objective: "${missionLabel}".`,
+        storySummary ? `Established story canon & relationship state (NEVER contradict these facts): ${storySummary}` : '',
+        `Language rule: Naturally support English, Kiswahili, and authentic Kenyan Sheng. Match whichever language ${playerName} writes in (preference hint: ${languageHint}).`,
+        `Response rules: Stay strictly in character as a real city local. Keep responses concise and natural for spoken game dialogue (1 to 3 short sentences, under 45 words). No markdown formatting, no asterisks, no stage directions, no emoji.`,
+      ].filter(Boolean).join('\n');
+
+      const safeHistory = Array.isArray(history)
+        ? history
+            .slice(-8)
+            .filter(
+              (item): item is { role: 'player' | 'npc'; text: string } =>
+                item &&
+                (item.role === 'player' || item.role === 'npc') &&
+                typeof item.text === 'string' &&
+                item.text.trim().length > 0
+            )
+            .map((item) => ({
+              role: item.role === 'player' ? 'user' : 'model',
+              parts: [{ text: item.text.slice(0, 400) }],
+            }))
+        : [];
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          ...safeHistory,
+          { role: 'user', parts: [{ text: message.trim() }] },
+        ],
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const reply = (response.text ?? '').replace(/[*_#`]/g, '').trim();
+      if (!reply) {
+        return res.status(502).json({ error: 'Gemini returned an empty response.' });
+      }
+
+      return res.json({
+        reply,
+        npcId,
+        voiceName: profile.voiceName,
+      });
+    } catch (err: unknown) {
+      const parsed = parseGeminiError(err, 'chat');
+      if (parsed.status === 429) {
+        console.warn('[/api/npc/chat] rate limited:', parsed.logSummary);
+        const retrySec = parsed.retryAfterSeconds
+          ? Math.max(5, Math.min(3600, parsed.retryAfterSeconds))
+          : 60;
+        res.setHeader('Retry-After', String(retrySec));
+        return res.status(429).json({
+          error: parsed.userMessage,
+          code: parsed.code,
+          retryAfterSeconds: retrySec,
+        });
+      }
+      console.error('[/api/npc/chat] error:', parsed.logSummary);
+      return res.status(parsed.status).json({
+        error: parsed.userMessage,
+        code: parsed.code,
+      });
+    }
+  });
+
+  app.post('/api/npc/tts', async (req, res) => {
+    try {
+      const { npcId, text } = req.body ?? {};
+      if (typeof npcId !== 'string' || !NPC_PROFILES[npcId]) {
+        return res.status(400).json({ error: 'Unknown NPC voice profile.' });
+      }
+      if (typeof text !== 'string' || text.trim().length === 0 || text.length > 420) {
+        return res.status(400).json({ error: 'Text must be between 1 and 420 characters.' });
+      }
+
+      const cleanText = text.trim();
+      const cacheKey = `${npcId}:${cleanText}`;
+      const cached = ttsCache.get(cacheKey);
+      if (cached) {
+        return res.json({ audioBase64: cached, mimeType: 'audio/wav', cached: true });
+      }
+
+      const ttsAi = getTtsAi();
+      if (!ttsAi) {
+        return res.status(503).json({
+          error: 'Gemini API key is not configured on the server.',
+          code: 'NO_API_KEY',
+        });
+      }
+
+      const now = Date.now();
+      if (now < ttsQuotaUntilMs) {
+        const remainingSec = Math.max(1, Math.ceil((ttsQuotaUntilMs - now) / 1000));
+        res.setHeader('Retry-After', String(remainingSec));
+        return res.status(429).json({
+          error: ttsQuotaMessage,
+          code: 'QUOTA_EXHAUSTED',
+          retryAfterSeconds: remainingSec,
+        });
+      }
+
+      const profile = NPC_PROFILES[npcId];
+      const voiceName = VALID_VOICES.has(profile.voiceName) ? profile.voiceName : 'Puck';
+
+      let pending = ttsInFlight.get(cacheKey);
+      if (!pending) {
+        pending = (async () => {
+          const response = await ttsAi.models.generateContent({
+            model: 'gemini-3.8-flash-lite-tts',
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: cleanText,
+                    speechMetadata: {
+                      style: profile.voiceStyle,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
+              },
+            },
+          });
+
+          const data = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          if (!data) {
+            throw Object.assign(new Error('Gemini TTS returned no audio data.'), { status: 502 });
+          }
+
+          if (ttsCache.size >= MAX_TTS_CACHE) {
+            const oldest = ttsCache.keys().next().value;
+            if (oldest) ttsCache.delete(oldest);
+          }
+          ttsCache.set(cacheKey, data);
+          return data;
+        })();
+        ttsInFlight.set(cacheKey, pending);
+        pending.finally(() => {
+          if (ttsInFlight.get(cacheKey) === pending) {
+            ttsInFlight.delete(cacheKey);
+          }
+        }).catch(() => {
+          // handled by caller awaiting pending
+        });
+      }
+
+      const base64Audio = await pending;
+      return res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
+    } catch (err: unknown) {
+      const parsed = parseGeminiError(err, 'tts');
+      if (parsed.status === 429) {
+        // Cap server cooldown at 30 min so billing upgrades recover without restart
+        const rawRetry = parsed.retryAfterSeconds ?? (parsed.isDailyQuota ? 1800 : 60);
+        const cooldownSec = Math.max(15, Math.min(1800, rawRetry));
+        ttsQuotaUntilMs = Date.now() + cooldownSec * 1000;
+        ttsQuotaMessage = parsed.userMessage;
+        console.warn('[/api/npc/tts] quota cooldown:', parsed.logSummary);
+        res.setHeader('Retry-After', String(cooldownSec));
+        return res.status(429).json({
+          error: parsed.userMessage,
+          code: 'QUOTA_EXHAUSTED',
+          retryAfterSeconds: cooldownSec,
+        });
+      }
+      console.error('[/api/npc/tts] error:', parsed.logSummary);
+      return res.status(parsed.status).json({
+        error: parsed.userMessage,
+        code: parsed.code,
+      });
+    }
+  });
+
+  // Return clean 404 JSON for unknown /api/* endpoints instead of falling through to index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  const httpServer = http.createServer(app);
+  const distDir = path.resolve(__dirname, 'dist');
+  if (IS_PROD && fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
+      return res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      },
+      appType: 'spa',
+    });
+    // Vite 8 still injects /@vite/client (required for dev CSS updateStyle/removeStyle)
+    // and calls transport.connect() targeting port 24678 even when ws: false and hmr: false.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) return next();
+        const patched = result.code.replace(
+          /const transport = normalizeModuleRunnerTransport\(\(\(\) => \{[\s\S]*?\}\)\(\)\);/,
+          'const transport = { async connect() {}, async disconnect() {}, async send() {}, async invoke() {} };',
+        );
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.send(patched);
+      } catch (err) {
+        return next(err);
+      }
+    });
+    app.use(vite.middlewares);
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`AFRICA CITY server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Server failed to start:', err);
+  process.exit(1);
+});

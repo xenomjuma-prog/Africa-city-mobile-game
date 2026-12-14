@@ -1,0 +1,539 @@
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { CinematicOverlay } from './components/Cinematic/CinematicOverlay';
+import { EndingCreditsOverlay } from './components/Cinematic/EndingCreditsOverlay';
+import { DialogueOverlay } from './components/Dialogue/DialogueOverlay';
+import { EngineDiagnosticsPanel } from './components/Diagnostics/EngineDiagnosticsPanel';
+import { GameHUD } from './components/GameHUD/GameHUD';
+import { MainMenu } from './components/Menus/MainMenu';
+import { PauseMenu, type PauseTab, type ShopSubTab } from './components/Menus/PauseMenu';
+import { GameEngine } from './game/engine/GameEngine';
+
+const CharacterShowcaseModal = lazy(
+  () => import('./components/Showcase/CharacterShowcaseModal'),
+);
+import {
+  DEFAULT_SETTINGS,
+  type ActiveCinematicState,
+  type EndingId,
+  type GameMode,
+  type GameSettings,
+  type GameToast,
+  type HudSnapshot,
+  type MissionTitleCard,
+  type SaveData,
+} from './game/types';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { GeminiService } from './services/GeminiService';
+import { SaveService } from './services/SaveService';
+
+function formatSavedTime(ts: number | null): string | null {
+  if (!ts) return null;
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const titleCardTimerRef = useRef<number | null>(null);
+  const savedDataRef = useRef<SaveData | null>(null);
+  const [sprintToggled, setSprintToggled] = useState(false);
+
+  const isOnline = useOnlineStatus();
+  const [aiConfigured, setAiConfigured] = useState(true);
+  const [hasSave, setHasSave] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [mode, setMode] = useState<GameMode>('menu');
+  const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
+  const [pauseTab, setPauseTab] = useState<PauseTab>('overview');
+  const [shopTab, setShopTab] = useState<ShopSubTab>('wardrobe');
+  const [menuSettingsOpen, setMenuSettingsOpen] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('inspect') === 'character';
+    } catch {
+      return false;
+    }
+  });
+  const [settings, setSettings] = useState<GameSettings>({ ...DEFAULT_SETTINGS });
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [cinematicState, setCinematicState] = useState<ActiveCinematicState | null>(null);
+  const [titleCard, setTitleCard] = useState<MissionTitleCard | null>(null);
+  const [activeEndingId, setActiveEndingId] = useState<EndingId | null>(null);
+  const [interiorFading, setInteriorFading] = useState(false);
+  const [buildings, setBuildings] = useState<
+    Array<{ x: number; z: number; w: number; d: number; color: string }>
+  >([]);
+  const [toast, setToast] = useState<GameToast | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
+
+  const modeRef = useRef<GameMode>('menu');
+  modeRef.current = mode;
+  const settingsRef = useRef<GameSettings>(settings);
+  settingsRef.current = settings;
+
+  const pushToast = useCallback((nextToast: GameToast) => {
+    setToast(nextToast);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3400);
+  }, []);
+
+  const pushTitleCard = useCallback((card: MissionTitleCard) => {
+    setTitleCard(card);
+    if (titleCardTimerRef.current !== null) {
+      window.clearTimeout(titleCardTimerRef.current);
+    }
+    titleCardTimerRef.current = window.setTimeout(() => {
+      setTitleCard(null);
+      titleCardTimerRef.current = null;
+    }, 3800);
+  }, []);
+
+  // Initialize Three.js GameEngine exactly once inside isolated container ref
+  useEffect(() => {
+    const el = canvasMountRef.current;
+    if (!el) return;
+
+    let engine: GameEngine | null = null;
+    try {
+      engine = new GameEngine(el, {
+        onHudUpdate: (snapshot) => {
+          setHud(snapshot);
+        },
+        onStartDialogue: (npcId) => {
+          setActiveNpcId(npcId);
+          setMode('dialogue');
+          engineRef.current?.setMode('dialogue', npcId);
+        },
+        onOpenShop: (sub) => {
+          setShopTab(sub);
+          setPauseTab('shop');
+          setMode('paused');
+          engineRef.current?.setMode('paused');
+        },
+        onTogglePause: () => {
+          const eng = engineRef.current;
+          if (!eng) return;
+          if (modeRef.current === 'playing') {
+            setPauseTab('overview');
+            setMode('paused');
+            eng.setMode('paused');
+          } else if (modeRef.current === 'paused') {
+            setMode('playing');
+            eng.setMode('playing');
+          }
+        },
+        onToast: (t) => pushToast(t),
+        onTitleCard: (card) => pushTitleCard(card),
+        onCinematicChange: (state) => {
+          setCinematicState(state);
+          if (state) {
+            setActiveNpcId(null);
+            setMenuSettingsOpen(false);
+            setMode('cinematic');
+          } else if (modeRef.current === 'cinematic') {
+            setMode('playing');
+          }
+        },
+        onEndingReached: (endingId) => {
+          setCinematicState(null);
+          setActiveEndingId(endingId);
+          setMode('credits');
+        },
+        onAutoSave: (data) => {
+          void SaveService.saveGame(data).then(() => {
+            savedDataRef.current = data;
+            setHasSave(true);
+            setLastSavedAt(data.savedAt);
+          });
+        },
+        onContextLost: (lost) => setContextLost(lost),
+        onInteriorFade: (opaque) => setInteriorFading(opaque),
+        onToggleDiagnostics: () => {
+          const next = {
+            ...settingsRef.current,
+            showDiagnosticsPanel: !settingsRef.current.showDiagnosticsPanel,
+          };
+          settingsRef.current = next;
+          setSettings(next);
+          engineRef.current?.applySettings(next);
+        },
+      });
+      engineRef.current = engine;
+      setBuildings(engine.minimapBuildings);
+    } catch (err) {
+      console.error('WebGL initialization failed:', err);
+      setWebglError('WebGL 3D rendering is unavailable on this browser or device.');
+    }
+
+    // Load any existing IndexedDB local save
+    void SaveService.loadGame().then((saved) => {
+      if (saved) {
+        savedDataRef.current = saved;
+        setHasSave(true);
+        setLastSavedAt(saved.savedAt);
+        setSettings(saved.settings);
+        engine?.loadSaveData(saved);
+      }
+    });
+
+    // Check backend Gemini API availability
+    void GeminiService.checkHealth().then((info) => {
+      setAiConfigured(info.aiConfigured);
+    });
+
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (titleCardTimerRef.current !== null) window.clearTimeout(titleCardTimerRef.current);
+      engine?.dispose();
+      engineRef.current = null;
+    };
+  }, [pushToast, pushTitleCard]);
+
+  // Re-check backend health when device returns online
+  useEffect(() => {
+    if (isOnline) {
+      void GeminiService.checkHealth().then((info) => setAiConfigured(info.aiConfigured));
+    }
+  }, [isOnline]);
+
+  // Auto-save when player backgrounds the tab or app on Android
+  useEffect(() => {
+    const flushSave = () => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      if (
+        modeRef.current === 'playing' ||
+        modeRef.current === 'dialogue' ||
+        modeRef.current === 'cinematic'
+      ) {
+        const data = eng.exportSaveData();
+        savedDataRef.current = data;
+        setHasSave(true);
+        setLastSavedAt(data.savedAt);
+        void SaveService.saveGame(data);
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flushSave);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flushSave);
+    };
+  }, []);
+
+  const handlePlay = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.unlockAudio();
+    setMenuSettingsOpen(false);
+    if (!hasSave) {
+      eng.startCutscene('intro_movie');
+      return;
+    }
+    setMode('playing');
+    eng.setMode('playing');
+  };
+
+  const handleWatchIntro = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.unlockAudio();
+    setMenuSettingsOpen(false);
+    eng.replayIntroMovie();
+  };
+
+  const handleNewGame = async () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.unlockAudio();
+    const fresh = await SaveService.resetGame();
+    savedDataRef.current = fresh;
+    setHasSave(false);
+    setLastSavedAt(null);
+    setSettings(fresh.settings);
+    setSprintToggled(false);
+    setActiveEndingId(null);
+    eng.setTouchSprint(false);
+    eng.loadSaveData(fresh);
+    setMenuSettingsOpen(false);
+    eng.startCutscene('intro_movie');
+  };
+
+  const handleSave = async () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const data = eng.exportSaveData();
+    await SaveService.saveGame(data);
+    savedDataRef.current = data;
+    setHasSave(true);
+    setLastSavedAt(data.savedAt);
+  };
+
+  const handleResetSave = async () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const fresh = await SaveService.resetGame();
+    savedDataRef.current = fresh;
+    setHasSave(false);
+    setLastSavedAt(null);
+    setSettings(fresh.settings);
+    setSprintToggled(false);
+    setActiveEndingId(null);
+    eng.setTouchSprint(false);
+    eng.loadSaveData(fresh);
+  };
+
+  const handleUpdateSettings = (next: GameSettings) => {
+    setSettings(next);
+    const eng = engineRef.current;
+    if (eng) {
+      eng.applySettings(next);
+      void SaveService.saveGame(eng.exportSaveData());
+    }
+  };
+
+  const handleOpenPause = (tab: PauseTab = 'overview') => {
+    setPauseTab(tab);
+    setMode('paused');
+    engineRef.current?.setMode('paused');
+  };
+
+  const handleClosePause = () => {
+    if (menuSettingsOpen) {
+      setMenuSettingsOpen(false);
+      return;
+    }
+    setMode('playing');
+    engineRef.current?.setMode('playing');
+  };
+
+  const handleReturnToTitle = async () => {
+    await handleSave();
+    setMode('menu');
+    setActiveNpcId(null);
+    setCinematicState(null);
+    setActiveEndingId(null);
+    engineRef.current?.setMode('menu');
+  };
+
+  const handleToggleSprint = () => {
+    setSprintToggled((prev) => {
+      const next = !prev;
+      engineRef.current?.setTouchSprint(next);
+      return next;
+    });
+  };
+
+  const handleReplayIntroFromPause = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.unlockAudio();
+    eng.replayIntroMovie();
+  };
+
+  const handleReplayFinale = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.unlockAudio();
+    setActiveEndingId(null);
+    eng.replayFinaleForEnding();
+  };
+
+  const handleContinueFreeRoam = () => {
+    const eng = engineRef.current;
+    setActiveEndingId(null);
+    setMode('playing');
+    eng?.exitCreditsToFreeRoam();
+  };
+
+  const missionsList = engineRef.current?.getMissions() ?? [];
+
+  return (
+    <div className="relative h-dvh w-dvw overflow-hidden bg-[#0d1117]">
+      {/* Isolated WebGL mount container (never torn down by React HUD updates) */}
+      <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
+
+      {/* Graceful fallback if WebGL unavailable or context lost */}
+      {(webglError || contextLost) && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0d1117] p-6 text-center">
+          <h1 className="font-display text-4xl font-bold text-[#f3b444]">AFRICA CITY</h1>
+          <p className="mt-3 max-w-md text-sm text-white/80">
+            {webglError || 'Graphics context paused — waiting for GPU recovery.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 rounded-lg bg-[#e59a24] px-5 py-2.5 text-sm font-semibold text-[#0d1117] cursor-pointer"
+          >
+            Reload City
+          </button>
+        </div>
+      )}
+
+      {/* Main Menu over live orbiting 3D Mji Mkuu */}
+      {mode === 'menu' && !menuSettingsOpen && !showcaseOpen && (
+        <MainMenu
+          hasSave={hasSave}
+          savedAtLabel={formatSavedTime(lastSavedAt)}
+          isOnline={isOnline}
+          onPlay={handlePlay}
+          onWatchIntro={handleWatchIntro}
+          onNewGame={() => void handleNewGame()}
+          onOpenSettings={() => setMenuSettingsOpen(true)}
+          onOpenCharacters={() => setShowcaseOpen(true)}
+        />
+      )}
+
+      {/* Lazy-loaded 3D Character Studio (zero impact on gameplay chunk) */}
+      {showcaseOpen && (
+        <Suspense fallback={null}>
+          <CharacterShowcaseModal onClose={() => setShowcaseOpen(false)} />
+        </Suspense>
+      )}
+
+      {/* Active Gameplay HUD & Touch Controls */}
+      {mode === 'playing' && hud && (
+        <GameHUD
+          hud={hud}
+          settings={settings}
+          buildings={buildings}
+          isOnline={isOnline}
+          sprintToggled={sprintToggled}
+          toast={toast}
+          titleCard={titleCard}
+          onJoystick={(x, y) => engineRef.current?.setJoystick(x, y)}
+          onToggleSprint={handleToggleSprint}
+          onJumpChange={(pressed) => engineRef.current?.setTouchJump(pressed)}
+          onInteract={() => engineRef.current?.triggerInteract()}
+          onServiceAction={(service) => engineRef.current?.triggerServiceAction(service)}
+          onExitInterior={() => engineRef.current?.exitInterior()}
+          onVehicleToggle={() => engineRef.current?.triggerVehicleToggle()}
+          onDriveUpdate={(t, r, s, b, h) => engineRef.current?.setTouchDrive(t, r, s, b, h)}
+          onFlightUpdate={(next) => engineRef.current?.setTouchFlight(next)}
+          onCycleTransportCamera={() => engineRef.current?.cycleTransportCamera()}
+          onToggleTrainHold={() => engineRef.current?.toggleTrainHold()}
+          onSelectTrainDestination={(id) => engineRef.current?.selectTrainDestination(id)}
+          onSkipTrainStation={() => engineRef.current?.skipTrainToStation()}
+          onTrainHorn={() => engineRef.current?.soundTrainHorn()}
+          onAutoLineupAircraft={() => engineRef.current?.autoLineupAircraft()}
+          onToggleAircraftGear={() => engineRef.current?.toggleAircraftGear()}
+          onToggleAircraftSeat={() => engineRef.current?.toggleAircraftSeat()}
+          onToggleMatatuMusic={() => engineRef.current?.toggleMatatuMusic()}
+          onSkipMatatuStage={() => engineRef.current?.skipMatatuStage()}
+          onMatatuHorn={() => engineRef.current?.soundMatatuHorn()}
+          onExitTransport={() => engineRef.current?.exitActiveTransport()}
+          onOpenPause={handleOpenPause}
+        />
+      )}
+
+      {/* Brief pure-opacity fade overlay for smooth building entry/exit transitions */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-40 bg-[#0d1117] transition-opacity duration-150 ${
+          interiorFading ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
+      {/* Widescreen Cinematic Cutscene & Branching Decision Overlay */}
+      {mode === 'cinematic' && cinematicState && (
+        <CinematicOverlay
+          state={cinematicState}
+          onAdvance={() => engineRef.current?.advanceCutscene()}
+          onSkip={() => engineRef.current?.skipCutscene()}
+          onChooseDecision={(dId, optId) => engineRef.current?.chooseDecision(dId, optId)}
+          onContinueAfterDecision={() => engineRef.current?.continueAfterDecision()}
+        />
+      )}
+
+      {/* Story Ending Recap & Scrolling Credits Overlay */}
+      {mode === 'credits' && activeEndingId && hud && (
+        <EndingCreditsOverlay
+          endingId={activeEndingId}
+          story={hud.story}
+          completedMissionCount={hud.completedMissionIds.length}
+          totalMissionCount={missionsList.length || 21}
+          onContinueFreeRoam={handleContinueFreeRoam}
+          onReplayFinale={handleReplayFinale}
+        />
+      )}
+
+      {/* NPC AI Conversation & Voice Overlay */}
+      {mode === 'dialogue' && activeNpcId && hud && engineRef.current && (
+        <DialogueOverlay
+          npcId={activeNpcId}
+          hud={hud}
+          story={hud.story}
+          storySummary={engineRef.current.getStorySummaryForNpc(activeNpcId)}
+          settings={settings}
+          isOnline={isOnline}
+          aiConfigured={aiConfigured}
+          onEnd={() => {
+            setActiveNpcId(null);
+            setMode('playing');
+            engineRef.current?.setMode('playing');
+          }}
+          onOpenShop={(sub) => {
+            setActiveNpcId(null);
+            setShopTab(sub);
+            setPauseTab('shop');
+            setMode('paused');
+            engineRef.current?.setMode('paused');
+          }}
+          onToggleOfflineDialogue={(offline) =>
+            handleUpdateSettings({ ...settings, offlineDialogueOnly: offline })
+          }
+        />
+      )}
+
+      {/* Pause / Story / Missions / Shops / Map / Settings Overlay */}
+      {(mode === 'paused' || menuSettingsOpen) && hud && engineRef.current && (
+        <PauseMenu
+          initialTab={menuSettingsOpen ? 'settings' : pauseTab}
+          initialShopTab={shopTab}
+          fromMainMenu={menuSettingsOpen}
+          hud={hud}
+          buildings={buildings}
+          settings={settings}
+          missions={missionsList}
+          isMissionUnlocked={(m) => engineRef.current!.isMissionUnlocked(m)}
+          lastSavedText={formatSavedTime(lastSavedAt)}
+          onClose={handleClosePause}
+          onSave={handleSave}
+          onResetSave={handleResetSave}
+          onReturnToTitle={() => void handleReturnToTitle()}
+          onUpdateSettings={handleUpdateSettings}
+          onSetTime={(h) => engineRef.current?.setTimeOfDay(h)}
+          onSelectMission={(id) => engineRef.current?.selectMission(id)}
+          onReplayIntro={handleReplayIntroFromPause}
+          onReplayFinale={handleReplayFinale}
+          onBuyOutfit={(id) => engineRef.current!.buyOrEquipOutfit(id)}
+          onBuyVehicle={(type) => engineRef.current!.buyOrSummonVehicle(type)}
+          onBuyFood={(id) => engineRef.current!.buyFood(id)}
+          onFastTravel={(x, z, label) => engineRef.current?.fastTravelTo(x, z, label)}
+        />
+      )}
+
+      {/* Engine 2.0 Diagnostics Overlay (toggled via F3 or Settings) */}
+      {settings.showDiagnosticsPanel && hud && hud.mode !== 'menu' && (
+        <EngineDiagnosticsPanel
+          hud={hud}
+          onClose={() => handleUpdateSettings({ ...settings, showDiagnosticsPanel: false })}
+        />
+      )}
+    </div>
+  );
+}

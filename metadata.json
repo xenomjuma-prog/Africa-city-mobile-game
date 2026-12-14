@@ -1,0 +1,6 @@
+{
+  "name": "AFRICA CITY",
+  "description": "An original mobile-first 3D open-world action, adventure, driving, and exploration game set in Mji Mkuu, a modern African city inspired by Nairobi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
