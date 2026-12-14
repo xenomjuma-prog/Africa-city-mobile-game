@@ -62,6 +62,7 @@ export function createDefaultRelationships(): Record<NpcId, number> {
     victor: -10,
     kito: 35,
     mama_zawadi: 20,
+    juma: 100,
   };
 }
 
@@ -368,6 +369,53 @@ export const DECISIONS: Record<DecisionId, DecisionDef> = {
     chapter: 1,
     missionId: 'saga_s1_04',
     title: 'Season 1 Decision · The Westlands Partnership',
+    prompt:
+      'Property developer Victor Mbele offers Juma a lucrative equity stake in the Westlands redevelopment tower. Meanwhile, transport entrepreneur Malik and adviser Nadia urge Juma to protect independent transport corridors.',
+    stakes: 'Your choice sets the tone for Season 2 and shapes corporate versus community alignment.',
+    speakerId: 'victor',
+    options: [
+      {
+        id: 'partner_victor',
+        label: 'Partner with Victor Mbele (Westlands Development)',
+        summary: 'Accept Victor’s capital injection and corporate partnership in the new Westlands tower.',
+        consequenceHint: '+KSh 5,500 advance · Victor Mbele ally · Malik & Nadia grow cautious',
+        accentColor: '#f59e0b',
+        cashDelta: 5500,
+        xpDelta: 180,
+        relationshipDeltas: { victor: 30, malik: -20, nadia: -15, amina: -10 },
+        outcomeTag: 'Partnered with Victor Mbele',
+        recapText: 'You aligned with Victor Mbele, securing elite backing in Westlands while distancing yourself from Malik’s independent transit syndicate.',
+        followupLine: {
+          speaker: 'Victor Mbele',
+          speakerId: 'victor',
+          text: 'Sensible choice, Juma. Steel and glass wait for no one in Mji Mkuu. Let’s build the future together.',
+        },
+      },
+      {
+        id: 'partner_malik_nadia',
+        label: 'Stand with Malik & Nadia (Independent Transport)',
+        summary: 'Reject Victor’s corporate buyout and commit to Nadia’s business advisory and Malik’s regional transport network.',
+        consequenceHint: '+KSh 3,000 advance · Malik, Nadia & Amina loyal · Victor Mbele turns cold',
+        accentColor: '#4ade80',
+        cashDelta: 3000,
+        xpDelta: 200,
+        relationshipDeltas: { malik: 30, nadia: 28, amina: 20, victor: -28 },
+        outcomeTag: 'Backed Malik & Nadia',
+        recapText: 'You declined Victor’s corporate offer, uniting with Malik and Nadia to keep Mji Mkuu’s transport corridors in local hands.',
+        followupLine: {
+          speaker: 'Malik',
+          speakerId: 'malik',
+          text: 'That’s the spirit, bro. Real growth doesn’t pave over the people who ride every morning.',
+        },
+      },
+    ],
+  },
+
+  dec_chron_s1: {
+    id: 'dec_chron_s1',
+    chapter: 1,
+    missionId: 'chron_s1_04',
+    title: 'Season 1 Decision · Strategic Alliance',
     prompt:
       'Property developer Victor Mbele offers Juma a lucrative equity stake in the Westlands redevelopment tower. Meanwhile, transport entrepreneur Malik and adviser Nadia urge Juma to protect independent transport corridors.',
     stakes: 'Your choice sets the tone for Season 2 and shapes corporate versus community alignment.',
@@ -933,6 +981,149 @@ export const CUTSCENES: Record<string, CutsceneDef> = {
       },
     ],
   },
+
+  chron_s1_open: {
+    id: 'chron_s1_open',
+    title: 'A New Beginning',
+    kicker: 'The Mji Mkuu Chronicles · Season 1',
+    musicMood: 'warm',
+    skippable: true,
+    shots: [
+      {
+        id: 'chron_open_1',
+        speaker: 'Narrator',
+        speakerId: 'narrator',
+        text: 'After five years away, the highland wind carries the sound of cranes and diesel engines. Mji Mkuu has grown taller, faster, and more ruthless.',
+        swahiliTag: 'Mji Mkuu Haujalala',
+        cameraMode: 'skyline',
+        camPos: { x: 50, y: 36, z: 60 },
+        camPanTo: { x: -10, y: 28, z: 40 },
+        camLook: { x: -30, y: 16, z: -25 },
+        fov: 48,
+        durationSec: 5.5,
+        timeOfDayHint: 7.2,
+        titleCard: {
+          kicker: 'THE MJI MKUU CHRONICLES',
+          title: 'A New Beginning',
+          subtitle: 'Season 1 · Return to Mji Mkuu',
+        },
+        sting: 'intro',
+      },
+      {
+        id: 'chron_open_2',
+        speaker: 'Juma',
+        speakerId: 'juma',
+        speakerRole: 'Protagonist',
+        accentColor: '#e59a24',
+        text: 'My late father’s records point to an agreement that shaped this entire metropolis. It is time to rebuild our family name and learn who really holds the levers.',
+        cameraMode: 'pan',
+        camPos: { x: 40, y: 12, z: 90 },
+        camPanTo: { x: 55, y: 8, z: 105 },
+        camLook: { x: 58, y: 4, z: 110 },
+        fov: 46,
+        durationSec: 5.4,
+      },
+      {
+        id: 'chron_open_3',
+        speaker: 'Malik',
+        speakerId: 'malik',
+        speakerRole: 'Transport Entrepreneur',
+        accentColor: '#38bdf8',
+        text: 'Karibu tena, Juma! The city is changing fast. If we move together, our routes will connect every district before the corporate tycoons even notice.',
+        swahiliTag: 'Tuanze safari',
+        cameraMode: 'closeup_npc',
+        focusNpcId: 'malik',
+        fov: 40,
+        durationSec: 5.2,
+        sting: 'chapter',
+      },
+    ],
+  },
+
+  chron_s1_04_scene: {
+    id: 'chron_s1_04_scene',
+    title: 'Victor Mbele’s Proposition',
+    kicker: 'Strategic Alliance Decision',
+    musicMood: 'tension',
+    skippable: true,
+    decisionId: 'dec_chron_s1',
+    shots: [
+      {
+        id: 'chron_04_s1',
+        speaker: 'Victor Mbele',
+        speakerId: 'victor',
+        speakerRole: 'Property Developer',
+        accentColor: '#f59e0b',
+        text: 'Mji Mkuu is expanding by twenty percent a year, Juma. You can stay in the street dust with Malik, or step onto the top floor with me.',
+        cameraMode: 'closeup_npc',
+        focusNpcId: 'victor',
+        fov: 40,
+        durationSec: 5.2,
+        titleCard: {
+          kicker: 'DECISION TIME',
+          title: 'The Strategic Alliance',
+          subtitle: 'Corporate Capital vs Independent Transit',
+        },
+        sting: 'decision',
+      },
+      {
+        id: 'chron_04_s2',
+        speaker: 'Nadia',
+        speakerId: 'nadia',
+        speakerRole: 'Business Strategist',
+        accentColor: '#34d399',
+        text: 'Victor’s capital looks impressive, Juma, but signing with him surrenders our transport leverage. Choose carefully whose table you sit at.',
+        swahiliTag: 'Uamuzi ni wako',
+        cameraMode: 'closeup_npc',
+        focusNpcId: 'nadia',
+        fov: 39,
+        durationSec: 5.4,
+      },
+    ],
+  },
+
+  chron_s1_finale_scene: {
+    id: 'chron_s1_finale_scene',
+    title: 'First Horizon',
+    kicker: 'Season 1 Finale',
+    musicMood: 'triumph',
+    skippable: true,
+    shots: [
+      {
+        id: 'chron_fin_1',
+        speaker: 'Narrator',
+        speakerId: 'narrator',
+        text: 'Midnight lights shimmer across Mji Mkuu Tower. Season 1 closes with Juma established on the city grid, alliances forged, and the father’s mystery deepening.',
+        cameraMode: 'skyline',
+        camPos: { x: 10, y: 28, z: 20 },
+        camPanTo: { x: -16, y: 16, z: -10 },
+        camLook: { x: -16, y: 18, z: -18 },
+        fov: 48,
+        durationSec: 5.4,
+        timeOfDayHint: 23.5,
+        titleCard: {
+          kicker: 'SEASON 1 FINALE',
+          title: 'First Horizon',
+          subtitle: 'The Mji Mkuu Chronicles',
+        },
+        sting: 'chapter',
+      },
+      {
+        id: 'chron_fin_2',
+        speaker: 'Juma',
+        speakerId: 'juma',
+        speakerRole: 'Protagonist',
+        accentColor: '#e59a24',
+        text: 'We have our foothold. Tomorrow the boardrooms and depots will know our name. Season 2 begins.',
+        cameraMode: 'skyline',
+        camPos: { x: -28, y: 14, z: -6 },
+        camPanTo: { x: -16, y: 8, z: -18 },
+        camLook: { x: -16, y: 4, z: -18 },
+        fov: 44,
+        durationSec: 4.8,
+      },
+    ],
+  },
 };
 
 export function buildEndingCutscene(endingId: EndingId): CutsceneDef {
@@ -1009,7 +1200,100 @@ export function buildEndingCutscene(endingId: EndingId): CutsceneDef {
   };
 }
 
-export interface SagaSeasonDef {
+export const LEGACY_ARCHIVED_CAMPAIGNS = [
+  {
+    id: 'legacy_jacaranda_ledger',
+    title: 'The Jacaranda Ledger (Original Campaign)',
+    archivedAt: 'Stage 1 Storyline Replacement',
+    description: 'Chapters I–IV original campaign following Juma’s arrival and Uncle Samuel’s ledger. Preserved and playable in Legacy archive mode.',
+    missionCount: 15,
+  },
+  {
+    id: 'legacy_saga_s1',
+    title: 'The Mji Mkuu Saga — Season 1 (Archived)',
+    archivedAt: 'Stage 1 Storyline Replacement',
+    description: 'Initial Season 1 implementation of the Mji Mkuu Saga. Preserved in archive namespace for backward compatibility.',
+    missionCount: 5,
+  },
+];
+
+export interface ChroniclesCharacterBio {
+  id: NpcId;
+  name: string;
+  role: string;
+  bio: string;
+  ambition: string;
+  strengths: string[];
+  weaknesses: string[];
+}
+
+export const CHRONICLES_CHARACTER_BIOS: Record<string, ChroniclesCharacterBio> = {
+  juma: {
+    id: 'juma' as NpcId,
+    name: 'Juma',
+    role: 'Protagonist',
+    bio: 'Ambitious, intelligent, adaptable and determined young man returning to Mji Mkuu after several years away.',
+    ambition: 'Rebuild his life, establish successful businesses, and uncover the truth behind his father’s business records.',
+    strengths: ['Strategic thinking', 'Resilience', 'Adaptability'],
+    weaknesses: ['Guarded trust', 'Heavy self-reliance'],
+  },
+  malik: {
+    id: 'malik',
+    name: 'Malik',
+    role: 'Transport Entrepreneur',
+    bio: 'Dynamic transport entrepreneur building an independent transit network across Mji Mkuu.',
+    ambition: 'Establish a major independent transport network that resists corporate monopolization.',
+    strengths: ['Operational expertise', 'Loyalty to drivers'],
+    weaknesses: ['Impatience with bureaucracy'],
+  },
+  nadia: {
+    id: 'nadia',
+    name: 'Nadia',
+    role: 'Business Strategist',
+    bio: 'Financially astute business adviser with deep expertise in investments, finance, and commercial contracts.',
+    ambition: 'Build a premier financial advisory firm and secure long-term commercial influence.',
+    strengths: ['Financial acumen', 'Sharp negotiation'],
+    weaknesses: ['Calculated detachment'],
+  },
+  amina: {
+    id: 'amina',
+    name: 'Amina',
+    role: 'Investigative Journalist',
+    bio: 'Tenacious journalist digging into the historical business agreement that shaped modern Mji Mkuu.',
+    ambition: 'Expose institutional corruption and inform the public without compromise.',
+    strengths: ['Unyielding persistence', 'Investigative rigor'],
+    weaknesses: ['Takes high personal risks'],
+  },
+  victor: {
+    id: 'victor',
+    name: 'Victor Mbele',
+    role: 'Property Developer',
+    bio: 'Influential tycoon controlling major high-rise development projects across Westlands and Upper Hill.',
+    ambition: 'Accelerate rapid commercial expansion to put Mji Mkuu on the global financial map.',
+    strengths: ['Vast capital', 'Political leverage'],
+    weaknesses: ['Dismissive of community impact'],
+  },
+  kito: {
+    id: 'kito',
+    name: 'Kito',
+    role: 'Childhood Friend',
+    bio: 'Juma’s oldest friend from his early years in the highlands, now struggling with financial pressures.',
+    ambition: 'Secure financial stability and prove himself outside Juma’s shadow.',
+    strengths: ['Deep personal history with Juma'],
+    weaknesses: ['Impulsive financial risks'],
+  },
+  mama_zawadi: {
+    id: 'mama_zawadi',
+    name: 'Mama Zawadi',
+    role: 'Community Leader',
+    bio: 'Respected neighborhood elder representing ordinary residents across Soko and Duka Row.',
+    ambition: 'Protect community welfare and ensure residents have a voice in urban development.',
+    strengths: ['Moral authority', 'Unshakable community backing'],
+    weaknesses: ['Resistant to rapid modernization'],
+  },
+};
+
+export interface ChroniclesSeasonDef {
   seasonNumber: number;
   title: string;
   subtitle: string;
@@ -1018,70 +1302,70 @@ export interface SagaSeasonDef {
   missionRange: string;
 }
 
-export const MJI_MKUU_SAGA_SEASONS: SagaSeasonDef[] = [
+export const CHRONICLES_SEASONS: ChroniclesSeasonDef[] = [
   {
     seasonNumber: 1,
-    title: 'The City Never Sleeps',
-    subtitle: 'Mji Mkuu Reborn',
-    summary: 'Juma returns to the changing metropolis. Introduce new characters, business opportunities, personal relationships, and the central mystery of the Westlands redevelopment.',
-    focusCharacters: ['amina', 'malik', 'nadia', 'neema'],
-    missionRange: 'Missions 01–15',
+    title: 'A New Beginning',
+    subtitle: 'Return to Mji Mkuu',
+    summary: 'Juma returns to Mji Mkuu, reconnects with Kito, and meets Malik, Nadia, and Amina. He becomes involved in a disputed property development project.',
+    focusCharacters: ['kito', 'malik', 'nadia', 'amina'],
+    missionRange: 'Missions 01–20',
   },
   {
     seasonNumber: 2,
     title: 'The New Kings',
-    subtitle: 'Commercial Ambition & Boardrooms',
-    summary: 'Property development, transport expansion, and corporate competition. Juma navigates relationships with powerful business figures like Victor Mbele and Hassan Karanja.',
-    focusCharacters: ['victor', 'hassan', 'nadia', 'zuri'],
-    missionRange: 'Missions 16–32',
+    subtitle: 'Commercial Ambition & Rivalries',
+    summary: 'Juma builds his first major company while Malik expands transport and Victor Mbele introduces a competing high-rise development.',
+    focusCharacters: ['malik', 'nadia', 'victor', 'amina'],
+    missionRange: 'Missions 21–40',
   },
   {
     seasonNumber: 3,
     title: 'Broken Alliances',
-    subtitle: 'Trust & Betrayal',
-    summary: 'Friendships and partnerships are tested under financial pressure. Previous decisions create new complications as characters take opposing sides.',
-    focusCharacters: ['kito', 'amina', 'brian', 'malik'],
-    missionRange: 'Missions 33–50',
+    subtitle: 'Trust Under Pressure',
+    summary: 'Growing influence creates tension. Friendships are tested by money and ambition as Kito enters a separate business arrangement.',
+    focusCharacters: ['kito', 'malik', 'nadia', 'amina'],
+    missionRange: 'Missions 41–60',
   },
   {
     seasonNumber: 4,
-    title: 'The Underground Network',
-    subtitle: 'Hidden Conspiracies',
-    summary: 'Juma uncovers hidden connections between the city’s major development projects, municipal shell accounts, and unresolved events from his past.',
-    focusCharacters: ['baraka', 'grace', 'omar', 'neema'],
-    missionRange: 'Missions 51–68',
+    title: 'The Hidden Network',
+    subtitle: 'Uncovering the Agreement',
+    summary: 'Juma and Amina investigate the historical business agreement, connecting property companies, transport contracts, and old records.',
+    focusCharacters: ['amina', 'juma', 'omar', 'grace'],
+    missionRange: 'Missions 61–80',
   },
   {
     seasonNumber: 5,
-    title: 'The Price of Success',
-    subtitle: 'Personal Responsibility',
-    summary: 'Juma faces the heavy consequences of his ambitions. Business opportunities become complex, and personal responsibilities demand immediate attention.',
-    focusCharacters: ['nadia', 'david', 'amina', 'kito'],
-    missionRange: 'Missions 69–85',
+    title: 'The Price of Power',
+    subtitle: 'Corporate Management & Consequences',
+    summary: 'Juma manages a substantial business organization. A rival group attempts a hostile takeover of key commercial assets.',
+    focusCharacters: ['nadia', 'victor', 'malik', 'juma'],
+    missionRange: 'Missions 81–100',
   },
   {
     seasonNumber: 6,
-    title: 'The Fall of Mji Mkuu',
-    subtitle: 'City Crisis',
-    summary: 'A major municipal crisis threatens businesses, communities, and key relationships. The player’s earlier decisions directly influence how the crisis unfolds.',
-    focusCharacters: ['mama_zawadi', 'hassan', 'victor', 'zuri'],
-    missionRange: 'Missions 86–100',
+    title: 'The City’s Breaking Point',
+    subtitle: 'Economic & Infrastructure Crisis',
+    summary: 'A major city crisis disrupts transport and commerce. Juma must cooperate with former rivals to stabilize Mji Mkuu.',
+    focusCharacters: ['mama_zawadi', 'victor', 'hassan', 'malik'],
+    missionRange: 'Missions 101–120',
   },
   {
     seasonNumber: 7,
     title: 'The Final Alliance',
-    subtitle: 'Convergence',
-    summary: 'Old characters return and previous storylines connect. Juma must decide which people and interests he can truly trust before dawn breaks.',
+    subtitle: 'Settling Unresolved Scores',
+    summary: 'Old rivals return with new interests. Juma assembles alliances to uncover the complete history of the agreement.',
     focusCharacters: ['omar', 'david', 'grace', 'baraka'],
-    missionRange: 'Missions 101–112',
+    missionRange: 'Missions 121–140',
   },
   {
     seasonNumber: 8,
-    title: 'The Last Crown',
-    subtitle: 'Series Finale',
-    summary: 'The main story reaches its epic conclusion. Major mysteries are resolved, and earlier choices determine the final ending the player earns.',
-    focusCharacters: ['hassan', 'neema', 'amina', 'zuri'],
-    missionRange: 'Missions 113–120',
+    title: 'The Legacy of Mji Mkuu',
+    subtitle: 'Series Finale & Three Destinies',
+    summary: 'All storylines converge. Juma makes the final decision that determines Mji Mkuu’s future and earns his permanent ending.',
+    focusCharacters: ['amina', 'nadia', 'victor', 'malik'],
+    missionRange: 'Missions 141–160',
   },
 ];
 

@@ -18,25 +18,26 @@ import type {
 export function createInitialMissions(): MissionDef[] {
   return [
     // =========================================================
-    // SEASON 1 — THE CITY NEVER SLEEPS (Mji Mkuu Saga)
+    // SEASON 1 — A NEW BEGINNING (The Mji Mkuu Chronicles)
     // =========================================================
     {
-      id: 'saga_s1_01',
-      code: 'S1-01',
+      id: 'chron_s1_01',
+      code: 'CH-S1-01',
       chapter: 1,
-      chapterTitle: 'The City Never Sleeps',
+      chapterTitle: 'A New Beginning',
       category: 'story',
       style: 'cinematic',
-      title: 'The Mji Mkuu Rebirth',
+      title: 'Return to Mji Mkuu',
       giver: 'Malik',
       districtId: 'cbd',
+      introCutsceneId: 'chron_s1_open',
       summary:
-        'Meet transport entrepreneur Malik at Central Grand Station to discuss expanding regional matatu networks across the new metropolitan grid.',
-      rewardCash: 2000,
-      rewardXp: 300,
+        'Juma returns to Mji Mkuu and meets transport entrepreneur Malik at Central Grand Station to discuss expanding independent transport routes.',
+      rewardCash: 2200,
+      rewardXp: 320,
       objectives: [
         {
-          id: 's1_01_meet_malik',
+          id: 'chron_01_meet_malik',
           label: 'Meet Malik at Central Station',
           description: 'Walk to the grand terminal concourse south of CBD and talk with Malik.',
           type: 'talk',
@@ -46,9 +47,9 @@ export function createInitialMissions(): MissionDef[] {
           completed: false,
         },
         {
-          id: 's1_01_inspect_hub',
-          label: 'Inspect the Bus Stage & Matatu Bay',
-          description: 'Walk across to the Kenyatta Ave Matatu stage to check commuter flow.',
+          id: 'chron_01_inspect_hub',
+          label: 'Inspect the Kenyatta Ave Matatu Stage',
+          description: 'Visit the central matatu stage to observe commuter operations.',
           type: 'inspect',
           targetPos: { x: 10, z: -14 },
           radius: 7,
@@ -57,25 +58,25 @@ export function createInitialMissions(): MissionDef[] {
       ],
     },
     {
-      id: 'saga_s1_02',
-      code: 'S1-02',
+      id: 'chron_s1_02',
+      code: 'CH-S1-02',
       chapter: 1,
-      chapterTitle: 'The City Never Sleeps',
+      chapterTitle: 'A New Beginning',
       category: 'story',
       style: 'business',
-      title: 'The Business Advisor’s Table',
+      title: 'The Business Strategist’s Ledger',
       giver: 'Nadia',
       districtId: 'commercial',
-      requires: ['saga_s1_01'],
+      requires: ['chron_s1_01'],
       summary:
-        'Meet business adviser Nadia at Westgate Galleria to review commercial ledger sheets and municipal zoning permits.',
-      rewardCash: 2500,
-      rewardXp: 350,
+        'Meet business strategist Nadia at Westgate Galleria to review commercial ledger sheets and investment opportunities.',
+      rewardCash: 2600,
+      rewardXp: 380,
       objectives: [
         {
-          id: 's1_02_meet_nadia',
+          id: 'chron_02_meet_nadia',
           label: 'Meet Nadia at Westgate Galleria',
-          description: 'Drive west along the boulevard to the Westgate Galleria entrance.',
+          description: 'Drive west to the Westgate Galleria entrance and speak with Nadia.',
           type: 'talk',
           targetNpcId: 'nadia',
           targetPos: { x: -200, z: 24 },
@@ -83,9 +84,9 @@ export function createInitialMissions(): MissionDef[] {
           completed: false,
         },
         {
-          id: 's1_02_review_permits',
-          label: 'Inspect Kibo Tower zoning desk',
-          description: 'Check the municipal posting board outside Kibo Holdings.',
+          id: 'chron_02_review_permits',
+          label: 'Inspect Kibo Tower commercial desk',
+          description: 'Check the zoning posting board outside Kibo Holdings.',
           type: 'inspect',
           targetPos: { x: -210, z: -14 },
           radius: 8,
@@ -94,23 +95,23 @@ export function createInitialMissions(): MissionDef[] {
       ],
     },
     {
-      id: 'saga_s1_03',
-      code: 'S1-03',
+      id: 'chron_s1_03',
+      code: 'CH-S1-03',
       chapter: 1,
-      chapterTitle: 'The City Never Sleeps',
+      chapterTitle: 'A New Beginning',
       category: 'story',
       style: 'investigation',
-      title: 'Amina’s Westlands Lead',
+      title: 'Amina’s Disputed Lead',
       giver: 'Amina',
       districtId: 'westlands',
-      requires: ['saga_s1_02'],
+      requires: ['chron_s1_02'],
       summary:
-        'Meet investigative journalist Amina in Westlands to inspect the controversial new glass tower redevelopment zone.',
-      rewardCash: 3000,
-      rewardXp: 400,
+        'Meet investigative journalist Amina in Westlands to investigate a disputed property development linked to your father’s old records.',
+      rewardCash: 3200,
+      rewardXp: 440,
       objectives: [
         {
-          id: 's1_03_meet_amina',
+          id: 'chron_03_meet_amina',
           label: 'Meet Amina in Westlands',
           description: 'Head west into the Westlands commercial district to find Amina.',
           type: 'talk',
@@ -120,7 +121,7 @@ export function createInitialMissions(): MissionDef[] {
           completed: false,
         },
         {
-          id: 's1_03_inspect_foundation',
+          id: 'chron_03_inspect_foundation',
           label: 'Inspect the Acacia Roundabout site',
           description: 'Check the heavy equipment parked near the fever tree acacia roundabout.',
           type: 'inspect',
@@ -131,24 +132,24 @@ export function createInitialMissions(): MissionDef[] {
       ],
     },
     {
-      id: 'saga_s1_04',
-      code: 'S1-04',
+      id: 'chron_s1_04',
+      code: 'CH-S1-04',
       chapter: 1,
-      chapterTitle: 'The City Never Sleeps',
+      chapterTitle: 'A New Beginning',
       category: 'story',
       style: 'decision',
-      title: 'The Developer’s Proposal',
+      title: 'Victor Mbele’s Offer',
       giver: 'Victor Mbele',
       districtId: 'upper_hill',
-      requires: ['saga_s1_03'],
-      decisionId: 'dec_saga_s1',
+      requires: ['chron_s1_03'],
+      decisionId: 'dec_chron_s1',
       summary:
         'Attend a high-stakes meeting with property developer Victor Mbele in Upper Hill and choose your strategic alliance.',
-      rewardCash: 3500,
-      rewardXp: 480,
+      rewardCash: 3800,
+      rewardXp: 520,
       objectives: [
         {
-          id: 's1_04_meet_victor',
+          id: 'chron_04_meet_victor',
           label: 'Meet Victor Mbele in Upper Hill',
           description: 'Travel south to Prism Diagrid Plaza to meet Victor Mbele.',
           type: 'talk',
@@ -158,11 +159,12 @@ export function createInitialMissions(): MissionDef[] {
           completed: false,
         },
         {
-          id: 's1_04_decision',
-          label: 'Make Decision I: The Westlands Partnership',
+          id: 'chron_04_decision',
+          label: 'Make Season 1 Decision: Strategic Alliance',
           description: 'Choose whether to partner with Victor Mbele or stand with Malik and Nadia.',
           type: 'decision',
-          decisionId: 'dec_saga_s1',
+          decisionId: 'dec_chron_s1',
+          triggerCutsceneId: 'chron_s1_04_scene',
           targetPos: { x: -340, z: 270 },
           radius: 7,
           completed: false,
@@ -170,29 +172,34 @@ export function createInitialMissions(): MissionDef[] {
       ],
     },
     {
-      id: 'saga_s1_05',
-      code: 'S1-05',
+      id: 'chron_s1_05',
+      code: 'CH-S1-05',
       chapter: 1,
-      chapterTitle: 'The City Never Sleeps',
+      chapterTitle: 'A New Beginning',
       category: 'story',
       style: 'cinematic',
-      title: 'Night Over Mji Mkuu (Season 1 Finale)',
+      title: 'First Horizon (Season 1 Finale)',
       giver: 'Malik & Nadia',
       districtId: 'cbd',
-      requires: ['saga_s1_04'],
+      requires: ['chron_s1_04'],
+      outroCutsceneId: 'chron_s1_finale_scene',
       summary:
         'Celebrate the Season 1 milestone at Uhuru Plaza and set the stage for Season 2: The New Kings.',
-      rewardCash: 4500,
-      rewardXp: 600,
+      rewardCash: 4800,
+      rewardXp: 680,
       objectives: [
         {
-          id: 's1_05_rally_plaza',
+          id: 'chron_05_rally_plaza',
           label: 'Rally at Uhuru Plaza before midnight',
           description: 'Meet Malik, Nadia, and Amina beneath Mji Mkuu Tower to close Season 1.',
           type: 'reach',
           targetPos: { x: -16, z: -18 },
           radius: 9,
           completed: false,
+          branchLabel: {
+            'dec_chron_s1:partner_victor': 'Rally with Victor Mbele and Nadia at Uhuru Plaza before midnight',
+            'dec_chron_s1:partner_malik_nadia': 'Rally with Malik, Nadia, and Amina beneath Mji Mkuu Tower before midnight',
+          },
         },
       ],
     },
@@ -1400,7 +1407,7 @@ export function getObjectiveDisplayLabel(
 
 export class MissionSystem {
   public missions: MissionDef[] = createInitialMissions();
-  public activeMissionId = 'm01_welcome';
+  public activeMissionId = 'chron_s1_01';
   public completedMissionIds: string[] = [];
   public missionTimerSec: number | null = null;
 
@@ -1480,6 +1487,20 @@ export class MissionSystem {
           ally.targetNpcId = 'zuri';
           ally.targetPos = { x: 194, z: -18 };
           ally.description = 'Rally Zuri Odhiambo and the co-op drivers at Enterprise Depot.';
+        }
+      }
+    }
+
+    const s1_05 = this.missions.find((m) => m.id === 'chron_s1_05');
+    if (s1_05) {
+      const rally = s1_05.objectives.find((o) => o.id === 'chron_05_rally_plaza');
+      if (rally) {
+        if (decisions.dec_chron_s1 === 'partner_victor' || decisions.dec_saga_s1 === 'partner_victor') {
+          rally.label = 'Rally with Victor Mbele and Nadia at Uhuru Plaza before midnight';
+          rally.description = 'Meet Victor Mbele and Nadia beneath Mji Mkuu Tower to finalize the Westlands development plan.';
+        } else if (decisions.dec_chron_s1 === 'partner_malik_nadia' || decisions.dec_saga_s1 === 'partner_malik_nadia') {
+          rally.label = 'Rally with Malik, Nadia, and Amina beneath Mji Mkuu Tower before midnight';
+          rally.description = 'Meet Malik, Nadia, and Amina beneath Mji Mkuu Tower to celebrate protecting independent transit corridors.';
         }
       }
     }

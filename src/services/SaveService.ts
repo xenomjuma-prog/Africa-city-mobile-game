@@ -37,6 +37,7 @@ const ALL_NPC_IDS: NpcId[] = [
   'victor',
   'kito',
   'mama_zawadi',
+  'juma',
 ];
 
 const VALID_DISTRICTS = new Set<DistrictId>([
@@ -58,6 +59,8 @@ const VALID_DECISIONS = new Set<DecisionId>([
   'dec_trust',
   'dec_david',
   'dec_final',
+  'dec_saga_s1',
+  'dec_chron_s1',
 ]);
 
 const VALID_ENDINGS = new Set<EndingId>([
@@ -90,7 +93,7 @@ export function createDefaultSave(): SaveData {
     equippedOutfitId: 'starter_tee',
     ownedOutfitIds: ['starter_tee'],
     ownedVehicleIds: ['sedan'],
-    activeMissionId: 'm01_welcome',
+    activeMissionId: 'chron_s1_01',
     completedMissionIds: [],
     missionProgress: {},
     timeOfDayHours: 9.8,

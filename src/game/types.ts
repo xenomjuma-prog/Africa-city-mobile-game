@@ -35,7 +35,8 @@ export type NpcId =
   | 'nadia'
   | 'victor'
   | 'kito'
-  | 'mama_zawadi';
+  | 'mama_zawadi'
+  | 'juma';
 
 export type DecisionId =
   | 'dec_loyalty'
@@ -43,7 +44,8 @@ export type DecisionId =
   | 'dec_trust'
   | 'dec_david'
   | 'dec_final'
-  | 'dec_saga_s1';
+  | 'dec_saga_s1'
+  | 'dec_chron_s1';
 
 export type EndingId = 'ending_people' | 'ending_empire' | 'ending_shadow';
 
