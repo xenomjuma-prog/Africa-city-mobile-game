@@ -55,9 +55,9 @@ export const EngineDiagnosticsPanel: React.FC<EngineDiagnosticsPanelProps> = ({ 
           </div>
           <div className="grid grid-cols-2 gap-x-5 gap-y-1 text-[11px]">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-white/55 shrink-0 whitespace-nowrap">FPS</span>
+              <span className="text-white/55 shrink-0 whitespace-nowrap">FPS / 1% Low</span>
               <span className="font-semibold text-white text-right whitespace-nowrap tabular-nums">
-                {hud.fps}
+                {hud.fps}{diag?.onePercentLowFps !== undefined ? ` / ${diag.onePercentLowFps}` : ''}
               </span>
             </div>
             <div className="flex items-baseline justify-between gap-2">

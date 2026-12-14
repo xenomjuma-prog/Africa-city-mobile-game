@@ -132,12 +132,12 @@ export class WorldStreamingManager {
 
     const scale = Math.max(0.62, Math.min(1.22, viewDistanceScale));
     // Helicopter / aerial altitude boost reveals the metropolitan skyline smoothly across districts
-    const altBoost = Math.max(0, focusY - 14) * 3.8;
-    const coreIn = (quality === 'low' ? 145 : quality === 'medium' ? 210 : 300) * scale + altBoost;
-    const coreOut = coreIn + 44;
-    const baseDetailIn = (quality === 'low' ? 58 : quality === 'medium' ? 105 : 155) * scale;
-    const detailIn = focusY > 42 ? Math.max(48, baseDetailIn - (focusY - 42) * 1.25) : baseDetailIn;
-    const detailOut = detailIn + 32;
+    const altBoost = Math.max(0, focusY - 14) * 4.2;
+    const coreIn = (quality === 'low' ? 120 : quality === 'medium' ? 172 : 240) * scale + altBoost;
+    const coreOut = coreIn + 42;
+    const baseDetailIn = (quality === 'low' ? 54 : quality === 'medium' ? 92 : 138) * scale;
+    const detailIn = focusY > 42 ? Math.max(46, baseDetailIn - (focusY - 42) * 1.25) : baseDetailIn;
+    const detailOut = detailIn + 30;
 
     this.loadedBuf.length = 0;
     this.detailBuf.length = 0;

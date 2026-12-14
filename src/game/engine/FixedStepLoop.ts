@@ -6,8 +6,11 @@ export interface BackgroundTask {
 
 export interface LoopMetricsSnapshot {
   fps: number;
+  onePercentLowFps: number;
   avgFrameMs: number;
   p95FrameMs: number;
+  minFrameMs: number;
+  maxFrameMs: number;
   simCostMs: number;
   renderCostMs: number;
   simStepsLastFrame: number;
@@ -24,7 +27,7 @@ export class FixedStepLoop {
   private accumulator = 0;
   private lastRawDt = 1 / 60;
 
-  // Frame-time ring buffer for accurate avg / p95 telemetry
+  // Frame-time ring buffer for accurate avg / p95 / 1% low telemetry
   private readonly frameHistoryMs = new Float32Array(120);
   private readonly sortScratch = new Float32Array(120);
   private historyCursor = 0;
@@ -33,8 +36,11 @@ export class FixedStepLoop {
   private fpsWindowSec = 0;
   private fpsWindowFrames = 0;
   private currentFps = 60;
+  private onePercentLowFps = 60;
   private avgFrameMs = 16.7;
   private p95FrameMs = 16.7;
+  private minFrameMs = 16.7;
+  private maxFrameMs = 16.7;
   private simCostMs = 0;
   private renderCostMs = 0;
   private simStepsLastFrame = 1;
@@ -169,8 +175,11 @@ export class FixedStepLoop {
     }
     return {
       fps: this.currentFps,
+      onePercentLowFps: this.onePercentLowFps,
       avgFrameMs: Math.round(this.avgFrameMs * 10) / 10,
       p95FrameMs: Math.round(this.p95FrameMs * 10) / 10,
+      minFrameMs: Math.round(this.minFrameMs * 10) / 10,
+      maxFrameMs: Math.round(this.maxFrameMs * 10) / 10,
       simCostMs: Math.round(this.simCostMs * 100) / 100,
       renderCostMs: Math.round(this.renderCostMs * 100) / 100,
       simStepsLastFrame: this.simStepsLastFrame,
@@ -191,6 +200,10 @@ export class FixedStepLoop {
     this.avgFrameMs = sum / n;
     const slice = this.sortScratch.subarray(0, n);
     slice.sort();
+    this.minFrameMs = slice[0];
+    this.maxFrameMs = slice[n - 1];
     this.p95FrameMs = slice[Math.min(n - 1, Math.floor(n * 0.95))];
+    const p99Ms = slice[Math.min(n - 1, Math.floor(n * 0.99))];
+    this.onePercentLowFps = Math.max(1, Math.round(1000 / Math.max(1, p99Ms)));
   }
 }

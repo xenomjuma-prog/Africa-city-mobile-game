@@ -146,6 +146,7 @@ export class NpcSystem {
         npc.yaw = spot.yaw;
         npc.rig.root.position.copy(npc.position);
         npc.rig.root.rotation.y = npc.yaw;
+        npc.rig.root.visible = true;
         npc.labelSprite.visible = false;
       }
     } else {
@@ -231,6 +232,13 @@ export class NpcSystem {
         npc.rig.root.position.copy(npc.position);
         npc.rig.root.rotation.y = npc.yaw;
         continue;
+      }
+
+      const wasVis = npc.rig.root.visible;
+      const showNpc =
+        isTalking || isCinematicActive || (wasVis ? distToPlayer < 185 : distToPlayer < 170);
+      if (wasVis !== showNpc) {
+        npc.rig.root.visible = showNpc;
       }
 
       // Skip expensive per-frame rig bone updates for far-offscreen NPCs (> 165m) unless focused in cutscene

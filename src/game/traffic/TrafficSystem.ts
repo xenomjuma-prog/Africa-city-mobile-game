@@ -16,12 +16,14 @@ interface TrafficCar {
   cruiseSpeed: number;
   bodyPitch: number;
   bodyRoll: number;
+  activeInQuality: boolean;
 }
 
 export class TrafficSystem {
   public readonly group = new THREE.Group();
   private readonly cars: TrafficCar[] = [];
   private signalTimer = 0;
+  private frameIdx = 0;
   public phase: SignalPhase = 'ns_green';
 
   private readonly nsRedMat: THREE.MeshStandardMaterial;
@@ -554,6 +556,7 @@ export class TrafficSystem {
         cruiseSpeed: r.speed,
         bodyPitch: 0,
         bodyRoll: 0,
+        activeInQuality: true,
       });
     });
 
@@ -564,7 +567,8 @@ export class TrafficSystem {
     const baseCount = quality === 'low' ? 10 : quality === 'medium' ? 18 : this.cars.length;
     const count = Math.max(4, Math.round(baseCount * Math.max(0.45, Math.min(1.0, densityScale))));
     this.cars.forEach((c, idx) => {
-      c.mesh.root.visible = idx < count;
+      c.activeInQuality = idx < count;
+      if (!c.activeInQuality) c.mesh.root.visible = false;
     });
   }
 
@@ -584,8 +588,10 @@ export class TrafficSystem {
     dt: number,
     playerPos: THREE.Vector3,
     playerVehicles: Array<{ position: THREE.Vector3; radius?: number }>,
-    nightFactor: number
+    nightFactor: number,
+    viewDistScale = 1.0
   ): void {
+    this.frameIdx++;
     // 1. Cycle traffic lights: 9s green, 2.2s amber per axis
     this.signalTimer += dt;
     const cycle = this.signalTimer % 22.4;
@@ -603,16 +609,38 @@ export class TrafficSystem {
     }
 
     const hlIntensity = 0.42 + nightFactor * 2.8;
-
     const hlDirty = Math.abs(nightFactor - (this as unknown as { _lastNf?: number })._lastNf!) > 0.015;
     (this as unknown as { _lastNf: number })._lastNf = nightFactor;
 
-    // 2. Move AI traffic cars with signal stopping & collision avoidance
-    for (const car of this.cars) {
-      if (!car.mesh.root.visible) continue;
+    const scale = Math.max(0.65, Math.min(1.2, viewDistScale));
+    const showR = 185 * scale;
+    const hideR = showR + 22;
+    const showSq = showR * showR;
+    const hideSq = hideR * hideR;
+    const farStepSq = 155 * 155;
+
+    // 2. Move AI traffic cars with signal stopping, distance culling & collision avoidance
+    for (let cIdx = 0; cIdx < this.cars.length; cIdx++) {
+      const car = this.cars[cIdx];
+      if (!car.activeInQuality) continue;
       if (hlDirty) {
         car.mesh.headlightMat.emissiveIntensity = hlIntensity;
       }
+
+      const toPX = playerPos.x - car.position.x;
+      const toPZ = playerPos.z - car.position.z;
+      const distSqP = toPX * toPX + toPZ * toPZ;
+      const wasVis = car.mesh.root.visible;
+      const wantVis = wasVis ? distSqP <= hideSq : distSqP <= showSq;
+      if (wasVis !== wantVis) {
+        car.mesh.root.visible = wantVis;
+      }
+
+      const isFar = distSqP > farStepSq;
+      if (isFar && (this.frameIdx & 1) !== (cIdx & 1)) {
+        continue;
+      }
+      const effDt = isFar ? dt * 2 : dt;
 
       const wp = car.waypoints[car.wpIndex];
       const dx = wp.x - car.position.x;
@@ -626,6 +654,21 @@ export class TrafficSystem {
       const dirX = dx / dist;
       const dirZ = dz / dist;
       const movingNS = Math.abs(dirZ) > Math.abs(dirX);
+
+      if (isFar) {
+        const cruise = car.cruiseSpeed * (dist < 9.5 ? 0.55 : 1.0);
+        car.speed = THREE.MathUtils.damp(car.speed, cruise, 2.35, effDt);
+        car.position.x += dirX * car.speed * effDt;
+        car.position.z += dirZ * car.speed * effDt;
+        car.position.y = expresswaySurfaceAt(car.position.x, car.position.z, car.position.y) ?? 0.02;
+        const targetYaw = Math.atan2(dirX, dirZ);
+        let diff = ((targetYaw - car.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        car.yaw += diff * (1 - Math.exp(-5.5 * effDt));
+        car.mesh.root.position.copy(car.position);
+        car.mesh.root.rotation.y = car.yaw;
+        continue;
+      }
 
       let shouldStop = false;
 
@@ -644,9 +687,7 @@ export class TrafficSystem {
       }
 
       // Check player and parked/driven vehicles ahead only if within 160m of player
-      const toPX = playerPos.x - car.position.x;
-      const toPZ = playerPos.z - car.position.z;
-      if (toPX * toPX + toPZ * toPZ < 160 * 160) {
+      if (distSqP < 160 * 160) {
         const pFwd = toPX * dirX + toPZ * dirZ;
         const pLat = Math.abs(-toPX * dirZ + toPZ * dirX);
         if (pFwd > 0 && pFwd < 9.2 && pLat < 2.9) shouldStop = true;
@@ -668,7 +709,7 @@ export class TrafficSystem {
       // Check other AI traffic cars ahead
       if (!shouldStop) {
         for (const other of this.cars) {
-          if (other === car || !other.mesh.root.visible) continue;
+          if (other === car || !other.activeInQuality) continue;
           const ox = other.position.x - car.position.x;
           const oz = other.position.z - car.position.z;
           const oFwd = ox * dirX + oz * dirZ;
@@ -721,7 +762,7 @@ export class TrafficSystem {
 
   appendMiniMapEntities(out: MiniMapEntity[]): void {
     for (const car of this.cars) {
-      if (!car.mesh.root.visible) continue;
+      if (!car.activeInQuality) continue;
       out.push({
         id: car.id,
         x: car.position.x,
@@ -739,7 +780,7 @@ export class TrafficSystem {
     let idx = startIdx;
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i];
-      if (!car.mesh.root.visible) continue;
+      if (!car.activeInQuality) continue;
       let slot = out[idx];
       if (!slot) {
         slot = { x: 0, z: 0, yaw: 0, speed: 0, radius: 2.3 };

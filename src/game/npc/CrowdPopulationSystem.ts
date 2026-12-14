@@ -103,9 +103,9 @@ interface QualityBudget {
 }
 
 const QUALITY_BUDGETS: Record<GraphicsQuality, QualityBudget> = {
-  low: { maxPooled: 18, poolRadius: 46, maxActive: 90, maxDistant: 56 },
-  medium: { maxPooled: 32, poolRadius: 62, maxActive: 144, maxDistant: 96 },
-  high: { maxPooled: 46, poolRadius: 78, maxActive: 210, maxDistant: 134 },
+  low: { maxPooled: 10, poolRadius: 30, maxActive: 84, maxDistant: 48 },
+  medium: { maxPooled: 16, poolRadius: 40, maxActive: 136, maxDistant: 88 },
+  high: { maxPooled: 24, poolRadius: 52, maxActive: 196, maxDistant: 124 },
 };
 
 const PERIOD_DENSITY: Record<TimePeriod, number> = {
@@ -929,15 +929,18 @@ export class CrowdPopulationSystem {
   private statSeated = 0;
   private statQueued = 0;
 
+  private lastInstCount = -1;
+  private instanceColorDirty = true;
+
   constructor(contactShadowTex: THREE.Texture, enableShadows: boolean) {
     this.group.name = 'MjiMkuuCrowdPopulation';
     this.assets = new SharedNpcAssets(contactShadowTex);
 
-    // Build shared pooled articulated rigs (max high budget = 46; activated up to quality cap)
+    // Build shared pooled articulated rigs (max high budget = 24; activated up to quality cap)
     const maxCap = QUALITY_BUDGETS.high.maxPooled;
     for (let i = 0; i < maxCap; i++) {
-      // Enable shadow casting only on the closest 12 rigs to stay silky smooth on Mali-G57
-      const rig = new PooledNpcRig(this.assets, enableShadows && i < 12);
+      // Enable shadow casting only on the closest 8 rigs to stay silky smooth on Mali-G57
+      const rig = new PooledNpcRig(this.assets, enableShadows && i < 8);
       this.pool.push(rig);
       this.group.add(rig.root);
     }
@@ -1186,6 +1189,7 @@ export class CrowdPopulationSystem {
       const prev = this.agents[rig.assignedAgentIndex];
       if (prev) prev.rigSlot = -1;
       rig.assignedAgentIndex = -1;
+      this.instanceColorDirty = true;
     }
     rig.root.visible = false;
   }
@@ -1485,10 +1489,12 @@ export class CrowdPopulationSystem {
       if (k < keepCount) {
         if (!a.active) {
           a.active = true;
+          this.instanceColorDirty = true;
           this.assignActivity(a, period, snapNew || Math.hypot(a.x - playerX, a.z - playerZ) > 30);
         }
       } else if (a.active) {
         this.deactivateAgent(a);
+        this.instanceColorDirty = true;
       }
     }
   }
@@ -1716,6 +1722,7 @@ export class CrowdPopulationSystem {
           a.behaviour = 'inside_building';
           a.stateTimer = 14 + hash01(a.index * 29 + this.frameCounter) * 20;
           if (a.rigSlot >= 0) this.releaseRigSlot(a.rigSlot);
+          this.instanceColorDirty = true;
         }
         return;
       }
@@ -2081,6 +2088,7 @@ export class CrowdPopulationSystem {
       rig.applyProfile(a.profile);
       rig.root.visible = true;
       a.rigSlot = chosen;
+      this.instanceColorDirty = true;
     }
 
     // 4. Pose active pooled articulated rigs
@@ -2119,6 +2127,8 @@ export class CrowdPopulationSystem {
 
     // 5. Batch Tier B (remaining outdoor active simulated NPCs) + Tier C (distant crowd silhouettes)
     //    into the 5 shared InstancedMesh draw calls
+    const needColorRefresh =
+      this.instanceColorDirty || streamChanged || periodChanged || (this.frameCounter & 15) === 0;
     let instIdx = 0;
     let instActiveCount = 0;
     const isNight = period === 'Night';
@@ -2149,14 +2159,16 @@ export class CrowdPopulationSystem {
       this.instHead.setMatrixAt(instIdx, _dummy.matrix);
       this.instHair.setMatrixAt(instIdx, _dummy.matrix);
 
-      _color.setHex(a.pantsColorHex);
-      this.instLegs.setColorAt(instIdx, _color);
-      _color.setHex(a.topColorHex);
-      this.instTorso.setColorAt(instIdx, _color);
-      _color.setHex(a.skinColorHex);
-      this.instHead.setColorAt(instIdx, _color);
-      _color.setHex(a.hairColorHex);
-      this.instHair.setColorAt(instIdx, _color);
+      if (needColorRefresh) {
+        _color.setHex(a.pantsColorHex);
+        this.instLegs.setColorAt(instIdx, _color);
+        _color.setHex(a.topColorHex);
+        this.instTorso.setColorAt(instIdx, _color);
+        _color.setHex(a.skinColorHex);
+        this.instHead.setColorAt(instIdx, _color);
+        _color.setHex(a.hairColorHex);
+        this.instHair.setColorAt(instIdx, _color);
+      }
 
       instIdx++;
       instActiveCount++;
@@ -2202,14 +2214,16 @@ export class CrowdPopulationSystem {
       this.instHead.setMatrixAt(instIdx, _dummy.matrix);
       this.instHair.setMatrixAt(instIdx, _dummy.matrix);
 
-      _color.setHex(ds.pantsHex);
-      this.instLegs.setColorAt(instIdx, _color);
-      _color.setHex(ds.topHex);
-      this.instTorso.setColorAt(instIdx, _color);
-      _color.setHex(ds.skinHex);
-      this.instHead.setColorAt(instIdx, _color);
-      _color.setHex(ds.hairHex);
-      this.instHair.setColorAt(instIdx, _color);
+      if (needColorRefresh) {
+        _color.setHex(ds.pantsHex);
+        this.instLegs.setColorAt(instIdx, _color);
+        _color.setHex(ds.topHex);
+        this.instTorso.setColorAt(instIdx, _color);
+        _color.setHex(ds.skinHex);
+        this.instHead.setColorAt(instIdx, _color);
+        _color.setHex(ds.hairHex);
+        this.instHair.setColorAt(instIdx, _color);
+      }
 
       instIdx++;
       distantRendered++;
@@ -2227,11 +2241,15 @@ export class CrowdPopulationSystem {
       this.instTorso.instanceMatrix.needsUpdate = true;
       this.instHead.instanceMatrix.needsUpdate = true;
       this.instHair.instanceMatrix.needsUpdate = true;
-      if (this.instLegs.instanceColor) this.instLegs.instanceColor.needsUpdate = true;
-      if (this.instTorso.instanceColor) this.instTorso.instanceColor.needsUpdate = true;
-      if (this.instHead.instanceColor) this.instHead.instanceColor.needsUpdate = true;
-      if (this.instHair.instanceColor) this.instHair.instanceColor.needsUpdate = true;
+      if (needColorRefresh || instIdx !== this.lastInstCount) {
+        if (this.instLegs.instanceColor) this.instLegs.instanceColor.needsUpdate = true;
+        if (this.instTorso.instanceColor) this.instTorso.instanceColor.needsUpdate = true;
+        if (this.instHead.instanceColor) this.instHead.instanceColor.needsUpdate = true;
+        if (this.instHair.instanceColor) this.instHair.instanceColor.needsUpdate = true;
+      }
     }
+    this.lastInstCount = instIdx;
+    this.instanceColorDirty = false;
 
     this.statActive = activeCount;
     this.statPooled = pooledActive;

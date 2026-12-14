@@ -243,6 +243,8 @@ export class AnrController {
   private memoryPressure: AnrMemoryPressure = 'normal';
 
   private evalWindowSec = 0;
+  private cooldownSec = 0;
+  private emaFrameMs = 16.7;
   private lowStreak = 0;
   private recoverySec = 0;
 
@@ -299,6 +301,29 @@ export class AnrController {
     return this.neuralHook;
   }
 
+  getConstrainedLimits(quality: GraphicsQuality): {
+    maxDpr: number;
+    maxAnisotropy: number;
+    msaaWhenNoTemporal: number;
+    maxShadowSize: number;
+  } {
+    const base = ANR_PROFILES[quality];
+    if (this.capabilities.isMaliG57Class || this.capabilities.isAndroidDevice) {
+      return {
+        maxDpr: quality === 'low' ? 1.15 : quality === 'medium' ? 1.5 : 1.65,
+        maxAnisotropy: quality === 'low' ? 2 : 4,
+        msaaWhenNoTemporal: quality === 'low' ? 0 : 2,
+        maxShadowSize: 1024,
+      };
+    }
+    return {
+      maxDpr: base.maxDpr,
+      maxAnisotropy: base.maxAnisotropy,
+      msaaWhenNoTemporal: base.msaaWhenNoTemporal,
+      maxShadowSize: 2048,
+    };
+  }
+
   resetForSettings(settings: GameSettings): void {
     this.effectiveQuality = settings.graphics;
     this.adaptiveResolutionMultiplier = 1.0;
@@ -306,6 +331,8 @@ export class AnrController {
     this.trafficDensityScale = 1.0;
     this.allowTemporal = settings.anrTemporalEnabled !== false && this.capabilities.temporalSupported;
     this.evalWindowSec = 0;
+    this.cooldownSec = 0;
+    this.emaFrameMs = 16.7;
     this.lowStreak = 0;
     this.recoverySec = 0;
     this.adaptiveState = this.capabilities.isSoftwareGl
@@ -480,8 +507,15 @@ export class AnrController {
       };
     }
 
+    // Smooth EMA frame-time filter prevents transient spikes from triggering resolution thrash
+    this.emaFrameMs = this.emaFrameMs * 0.84 + sample.avgFrameMs * 0.16;
+
+    if (this.cooldownSec > 0) {
+      this.cooldownSec = Math.max(0, this.cooldownSec - sample.rawDt);
+    }
+
     this.evalWindowSec += sample.rawDt;
-    if (this.evalWindowSec < 3.2) {
+    if (this.evalWindowSec < 3.4 || this.cooldownSec > 0) {
       return {
         qualityChanged: false,
         resolutionChanged: false,
@@ -503,29 +537,31 @@ export class AnrController {
     const curIdx = tiers.indexOf(this.effectiveQuality);
     const maxIdx = tiers.indexOf(settings.graphics);
 
-    const frameStruggling = sample.avgFrameMs > 28.5 || sample.p95FrameMs > 41.0;
+    const frameStruggling = this.emaFrameMs > 28.5 || sample.p95FrameMs > 42.0;
     const gpuStruggling =
-      this.lastGpuTimeMs !== null ? this.lastGpuTimeMs > 25.0 : sample.renderCostMs > 18.0;
+      this.lastGpuTimeMs !== null ? this.lastGpuTimeMs > 25.0 : sample.renderCostMs > 18.5;
     const heavyScene =
-      (sample.activeActors > 135 || sample.drawCalls > 4200 || sample.triangleCount > 780000) &&
-      sample.avgFrameMs > 23.0;
+      (sample.activeActors > 135 || sample.drawCalls > 4000 || sample.triangleCount > 780000) &&
+      this.emaFrameMs > 23.0;
     const memStruggling = this.memoryPressure === 'high';
 
     const needsThrottle = frameStruggling || gpuStruggling || memStruggling || heavyScene;
     const hasHeadroom =
-      sample.avgFrameMs < 18.5 &&
-      sample.p95FrameMs < 25.5 &&
+      this.emaFrameMs < 18.5 &&
+      sample.p95FrameMs < 26.0 &&
       this.memoryPressure !== 'high' &&
       (this.lastGpuTimeMs === null || this.lastGpuTimeMs < 14.5);
 
     let qualityChanged = false;
     let resolutionChanged = false;
+    const quantize5 = (v: number) => Math.round(v * 20) / 20;
 
     if (needsThrottle) {
       this.lowStreak += 1;
       this.recoverySec = 0;
       if (this.lowStreak >= 2 || memStruggling) {
         this.lowStreak = 0;
+        this.cooldownSec = 5.0;
         const reasonTag = memStruggling
           ? 'Memory pressure'
           : heavyScene
@@ -534,11 +570,11 @@ export class AnrController {
           ? 'GPU workload'
           : 'Frame pacing';
 
-        // Step 1: Trim ANR internal resolution scale slightly before dropping world/tier
-        if (this.adaptiveResolutionMultiplier > 0.84) {
+        // Step 1: Smooth quantized 5% ANR internal resolution steps before dropping world/tier
+        if (this.adaptiveResolutionMultiplier > 0.82) {
           this.adaptiveResolutionMultiplier = Math.max(
-            0.82,
-            Math.round((this.adaptiveResolutionMultiplier - 0.1) * 100) / 100
+            0.80,
+            quantize5(this.adaptiveResolutionMultiplier - 0.05)
           );
           resolutionChanged = true;
           this.adaptiveReason = `${reasonTag} -> scale ${Math.round(this.adaptiveResolutionMultiplier * 100)}%`;
@@ -551,7 +587,7 @@ export class AnrController {
         } else if (curIdx > 0) {
           // Step 3: Step down graphics tier
           this.effectiveQuality = tiers[curIdx - 1];
-          this.adaptiveResolutionMultiplier = 1.0;
+          this.adaptiveResolutionMultiplier = 0.95;
           this.viewDistanceScale = 0.88;
           this.trafficDensityScale = 0.84;
           if (this.effectiveQuality === 'low') {
@@ -565,10 +601,13 @@ export class AnrController {
           this.allowTemporal = false;
           resolutionChanged = true;
           this.adaptiveReason = `${reasonTag} -> single-pass spatial`;
-        } else if (this.adaptiveResolutionMultiplier > 0.72) {
-          this.adaptiveResolutionMultiplier = 0.72;
+        } else if (this.adaptiveResolutionMultiplier > 0.66) {
+          this.adaptiveResolutionMultiplier = Math.max(
+            0.65,
+            quantize5(this.adaptiveResolutionMultiplier - 0.05)
+          );
           resolutionChanged = true;
-          this.adaptiveReason = `${reasonTag} -> floor scale`;
+          this.adaptiveReason = `${reasonTag} -> floor ${Math.round(this.adaptiveResolutionMultiplier * 100)}%`;
         }
         this.adaptiveState = 'throttled';
       }
@@ -586,9 +625,28 @@ export class AnrController {
       this.recoverySec += elapsedWin;
       this.adaptiveState = 'recovering';
       this.adaptiveReason = 'Recovering headroom';
-      if (this.recoverySec >= 9.5) {
+      if (this.recoverySec >= 11.0) {
         this.recoverySec = 0;
-        if (curIdx < maxIdx) {
+        this.cooldownSec = 5.5;
+        if (this.adaptiveResolutionMultiplier < 0.99) {
+          // Single quantized 5% recovery step — avoids jarring snaps back to 1.0
+          this.adaptiveResolutionMultiplier = Math.min(
+            1.0,
+            quantize5(this.adaptiveResolutionMultiplier + 0.05)
+          );
+          resolutionChanged = true;
+          this.adaptiveReason = `Headroom -> scale ${Math.round(this.adaptiveResolutionMultiplier * 100)}%`;
+        } else if (this.viewDistanceScale < 0.99 || this.trafficDensityScale < 0.99) {
+          this.viewDistanceScale = 1.0;
+          this.trafficDensityScale = 1.0;
+          this.allowTemporal =
+            settings.anrTemporalEnabled !== false &&
+            this.capabilities.temporalSupported &&
+            this.effectiveQuality !== 'low';
+          qualityChanged = true;
+          resolutionChanged = true;
+          this.adaptiveReason = 'Restored distance & crowd';
+        } else if (curIdx < maxIdx) {
           this.effectiveQuality = tiers[curIdx + 1];
           this.viewDistanceScale = 0.92;
           this.trafficDensityScale = 0.9;
@@ -598,18 +656,14 @@ export class AnrController {
             this.effectiveQuality !== 'low';
           qualityChanged = true;
           resolutionChanged = true;
-        } else if (this.adaptiveResolutionMultiplier < 0.99) {
-          this.adaptiveResolutionMultiplier = 1.0;
-          resolutionChanged = true;
+          this.adaptiveReason = `Restored ${this.effectiveQuality.toUpperCase()} tier`;
         } else {
-          this.viewDistanceScale = 1.0;
-          this.trafficDensityScale = 1.0;
           this.allowTemporal =
             settings.anrTemporalEnabled !== false && this.capabilities.temporalSupported;
           qualityChanged = true;
           resolutionChanged = true;
+          this.adaptiveReason = 'Restored quality';
         }
-        this.adaptiveReason = 'Restored quality';
       }
     } else {
       this.lowStreak = 0;

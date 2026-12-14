@@ -442,7 +442,8 @@ export class VehicleSystem {
     onCollisionBump: (impactSpeed: number) => void,
     wetness = 0,
     enableSpray = true,
-    playerPos?: THREE.Vector3
+    playerPos?: THREE.Vector3,
+    viewDistScale = 1.0
   ): void {
     const hlIntensity = 0.25 + nightFactor * 2.1;
     this.blinkPhase += dt;
@@ -451,6 +452,11 @@ export class VehicleSystem {
     if (nightDirty) this.lastNightFactor = nightFactor;
     const focusX = this.activeVehicle ? this.activeVehicle.position.x : playerPos ? playerPos.x : 0;
     const focusZ = this.activeVehicle ? this.activeVehicle.position.z : playerPos ? playerPos.z : 0;
+    const scale = Math.max(0.65, Math.min(1.2, viewDistScale));
+    const showR = 190 * scale;
+    const hideR = showR + 22;
+    const showSq = showR * showR;
+    const hideSq = hideR * hideR;
 
     for (const v of this.vehicles) {
       const isActive = v === this.activeVehicle;
@@ -458,6 +464,15 @@ export class VehicleSystem {
       const dxF = v.position.x - focusX;
       const dzF = v.position.z - focusZ;
       const distSqF = dxF * dxF + dzF * dzF;
+      const wasVis = v.mesh.root.visible;
+      const wantVis =
+        isActive ||
+        Math.abs(v.speed) > 0.25 ||
+        (wasVis ? distSqF <= hideSq : distSqF <= showSq);
+      if (wasVis !== wantVis) {
+        v.mesh.root.visible = wantVis;
+      }
+
       const isSleeping =
         !isActive &&
         Math.abs(v.speed) < 0.01 &&

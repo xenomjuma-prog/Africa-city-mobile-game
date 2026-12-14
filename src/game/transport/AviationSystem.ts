@@ -1405,13 +1405,22 @@ export class AviationSystem {
     focusPos: { x: number; z: number },
     collisions: CollisionSystem,
     onLanding?: (ev: FlightLandingEvent) => void,
-    onWaterRecovery?: (label: string) => void
+    onWaterRecovery?: (label: string) => void,
+    focusY = 0,
+    viewDistScale = 1.0
   ): void {
     const cDt = Math.min(dt, 0.05);
     this.elapsed += cDt;
 
     const strobeOn = Math.sin(this.elapsed * 6.5) > 0.65;
     const strobeIntensity = strobeOn ? 1.8 + nightFactor * 1.4 : 0.1;
+
+    const scale = Math.max(0.65, Math.min(1.2, viewDistScale));
+    const cullGround = focusY < 18;
+    const showR = 235 * scale;
+    const hideR = showR + 25;
+    const showSq = showR * showR;
+    const hideSq = hideR * hideR;
 
     // Update all helicopters
     for (const h of this.helicopters) {
@@ -1423,13 +1432,25 @@ export class AviationSystem {
         h.rpm = Math.max(0, h.rpm - cDt * 0.35);
       }
 
-      const spinRate = h.rpm * 24;
-      h.mainRotor.rotation.y += spinRate * cDt;
-      h.tailRotor.rotation.x += spinRate * 2.1 * cDt;
-      h.rotorDiscMat.opacity = Math.max(0, (h.rpm - 0.32) * 0.44);
-      h.strobeMat.emissiveIntensity = isPlayer || h.rpm > 0.1 ? strobeIntensity : 0.15;
-      h.landingMat.emissiveIntensity = isPlayer ? 0.8 + nightFactor * 1.6 : 0.1;
-      this.syncUnitTransform(h);
+      const dx = h.pos.x - focusPos.x;
+      const dz = h.pos.z - focusPos.z;
+      const dSq = dx * dx + dz * dz;
+      const wasVis = h.group.visible;
+      const wantVis = isPlayer || !cullGround || (wasVis ? dSq <= hideSq : dSq <= showSq);
+      if (wasVis !== wantVis) {
+        h.group.visible = wantVis;
+        h.shadow.visible = wantVis;
+      }
+
+      if (wantVis) {
+        const spinRate = h.rpm * 24;
+        h.mainRotor.rotation.y += spinRate * cDt;
+        h.tailRotor.rotation.x += spinRate * 2.1 * cDt;
+        h.rotorDiscMat.opacity = Math.max(0, (h.rpm - 0.32) * 0.44);
+        h.strobeMat.emissiveIntensity = isPlayer || h.rpm > 0.1 ? strobeIntensity : 0.15;
+        h.landingMat.emissiveIntensity = isPlayer ? 0.8 + nightFactor * 1.6 : 0.1;
+        this.syncUnitTransform(h);
+      }
     }
 
     // Update all aeroplanes
@@ -1441,28 +1462,40 @@ export class AviationSystem {
         a.throttle = Math.max(0, a.throttle - cDt * 0.4);
       }
 
-      // Spin fans / propellers
-      const propRate = (isPlayer ? 0.25 + a.throttle * 0.75 : a.throttle) * (a.model.kind === 'jet' ? 28 : 34);
-      for (const sp of a.spinners) sp.rotation.z += propRate * cDt;
-      for (const dm of a.propDiscMats) {
-        dm.opacity = isPlayer ? Math.min(0.42, 0.08 + a.throttle * 0.36) : 0;
-      }
-      for (const gm of a.thrustGlowMats) {
-        gm.opacity = isPlayer ? Math.max(0, (a.throttle - 0.35) * 0.52) : 0;
-      }
-
-      // Animate retractable landing gear smoothly
-      const target = a.gearTargetDown ? 1 : 0;
-      a.gearProgress += (target - a.gearProgress) * Math.min(1, cDt * 3.8);
-      for (let i = 0; i < a.gearGroups.length; i++) {
-        a.gearGroups[i].rotation.x = -(1 - a.gearProgress) * 1.48;
-        a.gearGroups[i].visible = a.gearProgress > 0.06;
+      const dx = a.pos.x - focusPos.x;
+      const dz = a.pos.z - focusPos.z;
+      const dSq = dx * dx + dz * dz;
+      const wasVis = a.group.visible;
+      const wantVis = isPlayer || !cullGround || (wasVis ? dSq <= hideSq : dSq <= showSq);
+      if (wasVis !== wantVis) {
+        a.group.visible = wantVis;
+        a.shadow.visible = wantVis;
       }
 
-      a.strobeMat.emissiveIntensity = isPlayer ? strobeIntensity : 0.22 * (strobeOn ? 2.2 : 0.5);
-      a.landingMat.emissiveIntensity =
-        isPlayer && a.gearProgress > 0.5 ? 0.9 + nightFactor * 1.8 : 0.12;
-      this.syncUnitTransform(a);
+      if (wantVis) {
+        // Spin fans / propellers
+        const propRate = (isPlayer ? 0.25 + a.throttle * 0.75 : a.throttle) * (a.model.kind === 'jet' ? 28 : 34);
+        for (const sp of a.spinners) sp.rotation.z += propRate * cDt;
+        for (const dm of a.propDiscMats) {
+          dm.opacity = isPlayer ? Math.min(0.42, 0.08 + a.throttle * 0.36) : 0;
+        }
+        for (const gm of a.thrustGlowMats) {
+          gm.opacity = isPlayer ? Math.max(0, (a.throttle - 0.35) * 0.52) : 0;
+        }
+
+        // Animate retractable landing gear smoothly
+        const target = a.gearTargetDown ? 1 : 0;
+        a.gearProgress += (target - a.gearProgress) * Math.min(1, cDt * 3.8);
+        for (let i = 0; i < a.gearGroups.length; i++) {
+          a.gearGroups[i].rotation.x = -(1 - a.gearProgress) * 1.48;
+          a.gearGroups[i].visible = a.gearProgress > 0.06;
+        }
+
+        a.strobeMat.emissiveIntensity = isPlayer ? strobeIntensity : 0.22 * (strobeOn ? 2.2 : 0.5);
+        a.landingMat.emissiveIntensity =
+          isPlayer && a.gearProgress > 0.5 ? 0.9 + nightFactor * 1.8 : 0.12;
+        this.syncUnitTransform(a);
+      }
     }
 
     // Update distant ambient AI skyline airliner
@@ -1478,9 +1511,6 @@ export class AviationSystem {
         this.ambientJet.rotation.set(0, -this.ambientAngle, 0.18);
       }
     }
-
-    // Suppress unused param warning while ready for future LOD culling
-    void focusPos;
   }
 
   private getHelicopterSurfaceY(x: number, z: number): number {

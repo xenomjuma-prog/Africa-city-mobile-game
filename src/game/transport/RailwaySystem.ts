@@ -1196,7 +1196,8 @@ export class RailwaySystem {
   update(
     dt: number,
     nightFactor: number,
-    focusPos: THREE.Vector3
+    focusPos: THREE.Vector3,
+    viewDistScale = 1.0
   ): readonly TrainStationDoorEvent[] {
     const safeDt = Math.min(dt, 0.1);
     this.elapsedSec += safeDt;
@@ -1285,12 +1286,16 @@ export class RailwaySystem {
         }
       }
 
-      // Distance culling on LOW graphics for extremely far trains
-      if (this.quality === 'low' && !isPlayerAboard) {
+      // Distance culling with hysteresis for distant non-active trains
+      if (!isPlayerAboard) {
+        const scale = Math.max(0.65, Math.min(1.2, viewDistScale));
+        const showR = (this.quality === 'low' ? 195 : this.quality === 'medium' ? 235 : 290) * scale;
+        const hideR = showR + 25;
         const dSq =
           (tr.leadPos.x - focusPos.x) * (tr.leadPos.x - focusPos.x) +
           (tr.leadPos.z - focusPos.z) * (tr.leadPos.z - focusPos.z);
-        const vis = dSq < 340 * 340;
+        const wasVis = tr.cars[0]?.group.visible ?? true;
+        const vis = wasVis ? dSq <= hideR * hideR : dSq <= showR * showR;
         for (const car of tr.cars) car.group.visible = vis;
       } else {
         for (const car of tr.cars) car.group.visible = true;

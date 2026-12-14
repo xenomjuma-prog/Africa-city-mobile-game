@@ -79,6 +79,7 @@ interface RouteMatatu {
   passengerSeats: THREE.Group[];
   blinkSignal: 'none' | 'left' | 'hazard';
   musicOn: boolean;
+  enabledInQuality: boolean;
 }
 
 type MatatuCamMode = 'cabin_right' | 'cabin_left' | 'cockpit' | 'external' | 'orbit';
@@ -486,6 +487,7 @@ export class MatatuNetworkSystem {
           passengerSeats: seats,
           blinkSignal: 'none',
           musicOn: route.vehicleType === 'nganya',
+          enabledInQuality: true,
         });
       }
     });
@@ -564,9 +566,9 @@ export class MatatuNetworkSystem {
     this.quality = quality;
     this.matatus.forEach((m, idx) => {
       const copyIdx = idx % 2;
-      const keepVisible =
+      m.enabledInQuality =
         this.activeMatatuId === m.id || quality === 'high' || quality === 'medium' || copyIdx === 0;
-      m.mesh.root.visible = keepVisible;
+      if (!m.enabledInQuality) m.mesh.root.visible = false;
     });
     this.allCommuters.forEach((c, idx) => {
       const isSecond = idx % 2 === 1;
@@ -585,14 +587,28 @@ export class MatatuNetworkSystem {
     nightFactor: number,
     timePeriod: 'Morning' | 'Afternoon' | 'Evening' | 'Night',
     collisions: CollisionSystem,
-    playerVehicles: Array<{ position: THREE.Vector3; radius?: number }>
+    playerVehicles: Array<{ position: THREE.Vector3; radius?: number }>,
+    viewDistScale = 1.0
   ): void {
     this.blinkClock += dt;
     const blinkOn = Math.sin(this.blinkClock * 7.5) > 0;
     const hlIntensity = 0.35 + nightFactor * 1.95;
+    const scale = Math.max(0.65, Math.min(1.2, viewDistScale));
+    const showR = 195 * scale;
+    const hideR = showR + 22;
+    const showSq = showR * showR;
+    const hideSq = hideR * hideR;
 
     for (const m of this.matatus) {
-      if (!m.mesh.root.visible) continue;
+      if (!m.enabledInQuality) continue;
+      const distSqEarly =
+        (m.position.x - focusPos.x) * (m.position.x - focusPos.x) +
+        (m.position.z - focusPos.z) * (m.position.z - focusPos.z);
+      const isAboard = this.activeMatatuId === m.id;
+      const wasVis = m.mesh.root.visible;
+      const wantVis = isAboard || (wasVis ? distSqEarly <= hideSq : distSqEarly <= showSq);
+      if (wasVis !== wantVis) m.mesh.root.visible = wantVis;
+
       m.mesh.headlightMat.emissiveIntensity = hlIntensity;
 
       // Nganya cabin LED ambient glow
@@ -746,7 +762,7 @@ export class MatatuNetworkSystem {
         if (!shouldStop) {
           for (let i = 0; i < this.matatus.length; i++) {
             const other = this.matatus[i];
-            if (other === m || !other.mesh.root.visible) continue;
+            if (other === m || !other.enabledInQuality) continue;
             const ox = other.position.x - m.position.x;
             const oz = other.position.z - m.position.z;
             const oFwd = ox * dirX + oz * dirZ;
@@ -838,7 +854,12 @@ export class MatatuNetworkSystem {
       const list = this.commutersByStage.get(stg.id);
       if (!list) continue;
 
-      if (dStage > 125) continue;
+      if (dStage > 125) {
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].group.visible) list[i].group.visible = false;
+        }
+        continue;
+      }
 
       for (let i = 0; i < list.length; i++) {
         const sc = list[i];
@@ -924,6 +945,7 @@ export class MatatuNetworkSystem {
     const m = this.matatus.find((x) => x.id === matatuId);
     if (!m) return null;
     this.activeMatatuId = m.id;
+    m.enabledInQuality = true;
     m.mesh.root.visible = true;
     m.doorOpenAmount = 1;
     if (m.state === 'driving') {
@@ -1148,7 +1170,7 @@ export class MatatuNetworkSystem {
       });
     }
     for (const m of this.matatus) {
-      if (!m.mesh.root.visible) continue;
+      if (!m.enabledInQuality) continue;
       out.push({
         id: m.id,
         x: m.position.x,
@@ -1167,7 +1189,7 @@ export class MatatuNetworkSystem {
     let idx = startIdx;
     for (let i = 0; i < this.matatus.length; i++) {
       const m = this.matatus[i];
-      if (!m.mesh.root.visible) continue;
+      if (!m.enabledInQuality) continue;
       let slot = out[idx];
       if (!slot) {
         slot = { x: 0, z: 0, yaw: 0, speed: 0, radius: 2.55 };

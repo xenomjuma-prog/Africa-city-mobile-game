@@ -594,8 +594,11 @@ export interface HudSnapshot {
 }
 
 export interface EngineDiagnosticsSnapshot {
+  onePercentLowFps?: number;
   avgFrameMs: number;
   p95FrameMs: number;
+  minFrameMs?: number;
+  maxFrameMs?: number;
   simCostMs: number;
   renderCostMs: number;
   simStepsPerFrame: number;

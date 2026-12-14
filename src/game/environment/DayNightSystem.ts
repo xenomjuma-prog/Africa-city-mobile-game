@@ -178,6 +178,7 @@ export class DayNightSystem {
   private readonly lampPoolMats: Array<{ mat: THREE.MeshBasicMaterial; maxOpacity: number }> = [];
   private readonly scene: THREE.Scene;
   private readonly isSoftwareGl: boolean;
+  private mobileConstrained = false;
   private indoorMode = false;
   private readonly indoorLight: THREE.PointLight;
   private readonly indoorFillLight: THREE.PointLight;
@@ -467,6 +468,15 @@ export class DayNightSystem {
     this.applyWetness();
   }
 
+  setMobileConstraint(constrained: boolean): void {
+    this.mobileConstrained = constrained;
+    if (constrained && this.sunLight.shadow.mapSize.x > 1024) {
+      this.shadowFrustumHalf = 60;
+      this.sunLight.shadow.radius = 2.0;
+      this.updateShadowFrustum(1024);
+    }
+  }
+
   applyQuality(quality: GraphicsQuality): void {
     if (this.currentQuality === quality) return;
     this.currentQuality = quality;
@@ -497,10 +507,10 @@ export class DayNightSystem {
 
     if (quality === 'low') {
       this.sunLight.castShadow = false;
-    } else if (quality === 'medium') {
+    } else if (quality === 'medium' || this.mobileConstrained) {
       this.sunLight.castShadow = true;
-      this.shadowFrustumHalf = 58;
-      this.sunLight.shadow.radius = 2.0;
+      this.shadowFrustumHalf = this.mobileConstrained && quality === 'high' ? 62 : 58;
+      this.sunLight.shadow.radius = 1.9;
       this.updateShadowFrustum(1024);
     } else {
       this.sunLight.castShadow = true;
@@ -516,12 +526,12 @@ export class DayNightSystem {
       return;
     }
     this.sunLight.castShadow = true;
-    if (shadowQuality === 'high') {
+    if (shadowQuality === 'high' && !this.mobileConstrained) {
       this.shadowFrustumHalf = 76;
       this.sunLight.shadow.radius = 2.6;
       this.updateShadowFrustum(2048);
     } else {
-      this.shadowFrustumHalf = 58;
+      this.shadowFrustumHalf = shadowQuality === 'high' ? 62 : 58;
       this.sunLight.shadow.radius = 1.9;
       this.updateShadowFrustum(1024);
     }

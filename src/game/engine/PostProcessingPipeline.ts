@@ -45,6 +45,8 @@ function createTemporalResolveMaterial(): THREE.ShaderMaterial {
       }
     `,
     fragmentShader: /* glsl */ `
+      precision highp float;
+
       uniform sampler2D tCurrent;
       uniform sampler2D tHistory;
       uniform sampler2D tDepth;
@@ -54,40 +56,40 @@ function createTemporalResolveMaterial(): THREE.ShaderMaterial {
       uniform float uHistoryValid;
       varying vec2 vUv;
 
-      float luma(vec3 c) {
+      mediump float luma(mediump vec3 c) {
         return dot(c, vec3(0.299, 0.587, 0.114));
       }
 
-      vec3 karisCompress(vec3 c) {
+      mediump vec3 karisCompress(mediump vec3 c) {
         return c / (1.0 + max(0.0, luma(c)));
       }
 
-      vec3 karisExpand(vec3 c) {
+      mediump vec3 karisExpand(mediump vec3 c) {
         return c / max(0.04, 1.0 - max(0.0, luma(c)));
       }
 
-      vec3 rgbToYCoCg(vec3 c) {
-        float y  = 0.25 * c.r + 0.5 * c.g + 0.25 * c.b;
-        float co = 0.5 * c.r - 0.5 * c.b;
-        float cg = -0.25 * c.r + 0.5 * c.g - 0.25 * c.b;
+      mediump vec3 rgbToYCoCg(mediump vec3 c) {
+        mediump float y  = 0.25 * c.r + 0.5 * c.g + 0.25 * c.b;
+        mediump float co = 0.5 * c.r - 0.5 * c.b;
+        mediump float cg = -0.25 * c.r + 0.5 * c.g - 0.25 * c.b;
         return vec3(y, co, cg);
       }
 
-      vec3 yCoCgToRgb(vec3 ycc) {
-        float t = ycc.x - ycc.z;
+      mediump vec3 yCoCgToRgb(mediump vec3 ycc) {
+        mediump float t = ycc.x - ycc.z;
         return max(vec3(0.0), vec3(t + ycc.y, ycc.x + ycc.z, t - ycc.y));
       }
 
       void main() {
         vec2 unjitterUv = clamp(vUv - uJitterUv, vec2(0.0), vec2(1.0));
-        vec4 centerSample = texture2D(tCurrent, unjitterUv);
+        mediump vec4 centerSample = texture2D(tCurrent, unjitterUv);
 
         if (uHistoryValid < 0.5) {
           gl_FragColor = centerSample;
           return;
         }
 
-        // Reconstruct previous-frame screen UV from depth + unjittered inverse ViewProj
+        // High-precision depth + camera reprojection to previous frame UV
         float depth = texture2D(tDepth, vUv).r;
         float clipZ = depth >= 0.9999 ? 1.0 : (depth * 2.0 - 1.0);
         vec4 curClip = vec4(vUv * 2.0 - 1.0, clipZ, 1.0);
@@ -99,44 +101,41 @@ function createTemporalResolveMaterial(): THREE.ShaderMaterial {
           return;
         }
 
-        // 3x3 neighborhood YCoCg moments (Karis-weighted to eliminate specular highlight fireflies)
-        vec3 m1 = vec3(0.0);
-        vec3 m2 = vec3(0.0);
+        // 5-tap cross YCoCg moments (cuts current-frame texture bandwidth by ~44% vs 3x3 on Mali-G57)
         vec2 dx = vec2(uInvInternalSize.x, 0.0);
         vec2 dy = vec2(0.0, uInvInternalSize.y);
 
-        vec3 c00 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv - dx - dy, vec2(0.0), vec2(1.0))).rgb));
-        vec3 c10 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv - dy, vec2(0.0), vec2(1.0))).rgb));
-        vec3 c20 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv + dx - dy, vec2(0.0), vec2(1.0))).rgb));
-        vec3 c01 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv - dx, vec2(0.0), vec2(1.0))).rgb));
-        vec3 c11 = rgbToYCoCg(karisCompress(centerSample.rgb));
-        vec3 c21 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv + dx, vec2(0.0), vec2(1.0))).rgb));
-        vec3 c02 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv - dx + dy, vec2(0.0), vec2(1.0))).rgb));
-        vec3 c12 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv + dy, vec2(0.0), vec2(1.0))).rgb));
-        vec3 c22 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv + dx + dy, vec2(0.0), vec2(1.0))).rgb));
+        mediump vec3 c11 = rgbToYCoCg(karisCompress(centerSample.rgb));
+        mediump vec3 c10 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv - dy, vec2(0.0), vec2(1.0))).rgb));
+        mediump vec3 c01 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv - dx, vec2(0.0), vec2(1.0))).rgb));
+        mediump vec3 c21 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv + dx, vec2(0.0), vec2(1.0))).rgb));
+        mediump vec3 c12 = rgbToYCoCg(karisCompress(texture2D(tCurrent, clamp(unjitterUv + dy, vec2(0.0), vec2(1.0))).rgb));
 
-        m1 = c00 + c10 + c20 + c01 + c11 + c21 + c02 + c12 + c22;
-        m2 = c00*c00 + c10*c10 + c20*c20 + c01*c01 + c11*c11 + c21*c21 + c02*c02 + c12*c12 + c22*c22;
+        mediump vec3 m1 = c11 + c10 + c01 + c21 + c12;
+        mediump vec3 m2 = c11*c11 + c10*c10 + c01*c01 + c21*c21 + c12*c12;
 
-        vec3 mu = m1 / 9.0;
-        vec3 sigma = sqrt(max(vec3(0.0), m2 / 9.0 - mu * mu));
+        mediump vec3 mu = m1 * 0.2;
+        mediump vec3 sigma = sqrt(max(vec3(0.0), m2 * 0.2 - mu * mu));
 
-        float motionLen = length(prevUv - vUv);
-        float gamma = mix(1.22, 0.85, clamp(motionLen * 32.0, 0.0, 1.0));
-        vec3 boxMin = mu - gamma * sigma;
-        vec3 boxMax = mu + gamma * sigma;
+        mediump float motionLen = length(prevUv - vUv);
+        mediump float gamma = mix(0.95, 0.62, clamp(motionLen * 36.0, 0.0, 1.0));
+        mediump vec3 boxMin = mu - gamma * sigma;
+        mediump vec3 boxMax = mu + gamma * sigma;
 
-        vec3 histRgb = texture2D(tHistory, prevUv).rgb;
-        vec3 histYcc = rgbToYCoCg(karisCompress(histRgb));
-        vec3 clampedYcc = clamp(histYcc, boxMin, boxMax);
+        mediump vec3 histRgb = texture2D(tHistory, prevUv).rgb;
+        mediump vec3 histYcc = rgbToYCoCg(karisCompress(histRgb));
+        mediump vec3 clampedYcc = clamp(histYcc, boxMin, boxMax);
 
-        // Strong divergence signals a moving vehicle/NPC or disocclusion -> suppress ghosting rapidly
-        float divergence = length(histYcc - clampedYcc) / max(0.06, length(sigma));
-        float baseBlend = mix(0.18, 0.38, clamp(motionLen * 24.0, 0.0, 1.0));
-        float curWeight = mix(baseBlend, 0.68, smoothstep(0.35, 2.0, divergence));
+        // Dual variance + chroma/luma divergence rejects ghosting rapidly around moving vehicles & NPCs
+        mediump float boxDiv = length(histYcc - clampedYcc) / max(0.055, length(sigma));
+        mediump float chromaDiv = length(histYcc.yz - c11.yz) * 4.5 + abs(histYcc.x - c11.x) * 2.2;
+        mediump float divergence = max(boxDiv, chromaDiv);
 
-        vec3 blendedYcc = mix(clampedYcc, c11, curWeight);
-        vec3 finalRgb = karisExpand(yCoCgToRgb(blendedYcc));
+        mediump float baseBlend = mix(0.20, 0.42, clamp(motionLen * 24.0, 0.0, 1.0));
+        mediump float curWeight = mix(baseBlend, 0.94, smoothstep(0.22, 1.35, divergence));
+
+        mediump vec3 blendedYcc = mix(clampedYcc, c11, curWeight);
+        mediump vec3 finalRgb = karisExpand(yCoCgToRgb(blendedYcc));
         gl_FragColor = vec4(finalRgb, centerSample.a);
       }
     `,
@@ -155,6 +154,8 @@ function createSpatialReconstructMaterial(): THREE.ShaderMaterial {
       uInvInternalSize: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
       uSharpness: { value: 0.38 },
       uApplyEdgeAA: { value: 0.0 },
+      uUpscalingActive: { value: 1.0 },
+      uNeedsNeighborTaps: { value: 1.0 },
       toneMappingExposure: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
@@ -165,62 +166,78 @@ function createSpatialReconstructMaterial(): THREE.ShaderMaterial {
       }
     `,
     fragmentShader: /* glsl */ `
+      precision highp float;
+
       uniform sampler2D tInput;
       uniform vec2 uInternalSize;
       uniform vec2 uInvInternalSize;
       uniform float uSharpness;
       uniform float uApplyEdgeAA;
+      uniform float uUpscalingActive;
+      uniform float uNeedsNeighborTaps;
       varying vec2 vUv;
 
-      float luma(vec3 c) {
+      mediump float luma(mediump vec3 c) {
         return dot(c, vec3(0.299, 0.587, 0.114));
       }
 
       void main() {
-        // 1. Edge-aware sub-texel coordinate shaping reduces upscaling pixelation & softness
-        vec2 texelPos = vUv * uInternalSize - 0.5;
-        vec2 baseCoord = floor(texelPos);
-        vec2 f = texelPos - baseCoord;
-        vec2 fSharp = f * f * (3.0 - 2.0 * f);
+        // Fast path: 1:1 native scale with sharpening and EdgeAA both disabled -> single sample
+        if (uNeedsNeighborTaps < 0.5) {
+          gl_FragColor = texture2D(tInput, vUv);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          return;
+        }
 
-        vec3 n = texture2D(tInput, vUv + vec2(0.0, uInvInternalSize.y)).rgb;
-        vec3 s = texture2D(tInput, vUv - vec2(0.0, uInvInternalSize.y)).rgb;
-        vec3 e = texture2D(tInput, vUv + vec2(uInvInternalSize.x, 0.0)).rgb;
-        vec3 w = texture2D(tInput, vUv - vec2(uInvInternalSize.x, 0.0)).rgb;
+        mediump vec3 n = texture2D(tInput, vUv + vec2(0.0, uInvInternalSize.y)).rgb;
+        mediump vec3 s = texture2D(tInput, vUv - vec2(0.0, uInvInternalSize.y)).rgb;
+        mediump vec3 e = texture2D(tInput, vUv + vec2(uInvInternalSize.x, 0.0)).rgb;
+        mediump vec3 w = texture2D(tInput, vUv - vec2(uInvInternalSize.x, 0.0)).rgb;
 
-        float lN = luma(n);
-        float lS = luma(s);
-        float lE = luma(e);
-        float lW = luma(w);
+        mediump float lN = luma(n);
+        mediump float lS = luma(s);
+        mediump float lE = luma(e);
+        mediump float lW = luma(w);
 
-        float gradX = abs(lE - lW);
-        float gradY = abs(lN - lS);
-        float edgeConfidence = clamp((gradX + gradY) * 2.4, 0.0, 0.85);
-        vec2 shapedUv = (baseCoord + 0.5 + mix(f, fSharp, edgeConfidence)) * uInvInternalSize;
+        mediump float gradX = abs(lE - lW);
+        mediump float gradY = abs(lN - lS);
 
-        vec4 center = texture2D(tInput, clamp(shapedUv, vec2(0.0), vec2(1.0)));
-        vec3 rgb = center.rgb;
+        // 1. Edge-aware sub-texel coordinate shaping only when upscaling internal -> display
+        vec4 center;
+        if (uUpscalingActive > 0.5) {
+          vec2 texelPos = vUv * uInternalSize - 0.5;
+          vec2 baseCoord = floor(texelPos);
+          vec2 f = texelPos - baseCoord;
+          vec2 fSharp = f * f * (3.0 - 2.0 * f);
+          mediump float edgeConfidence = clamp((gradX + gradY) * 2.4, 0.0, 0.85);
+          vec2 shapedUv = (baseCoord + 0.5 + mix(f, fSharp, edgeConfidence)) * uInvInternalSize;
+          center = texture2D(tInput, clamp(shapedUv, vec2(0.0), vec2(1.0)));
+        } else {
+          center = texture2D(tInput, vUv);
+        }
+        mediump vec3 rgb = center.rgb;
 
         // 2. Single-pass edge smoothing fallback when neither hardware MSAA nor Temporal is active
         if (uApplyEdgeAA > 0.5) {
-          float lC = luma(rgb);
-          float lAvg = (lN + lS + lE + lW) * 0.25;
-          float contrast = max(max(lN, lS), max(lE, lW)) - min(min(lN, lS), min(lE, lW));
-          float jagginess = clamp(abs(lC - lAvg) * 3.0, 0.0, 0.45) * smoothstep(0.06, 0.25, contrast);
-          vec3 edgeBlend = gradX > gradY ? (n + s) * 0.5 : (e + w) * 0.5;
+          mediump float lC = luma(rgb);
+          mediump float lAvg = (lN + lS + lE + lW) * 0.25;
+          mediump float contrast = max(max(lN, lS), max(lE, lW)) - min(min(lN, lS), min(lE, lW));
+          mediump float jagginess = clamp(abs(lC - lAvg) * 3.0, 0.0, 0.45) * smoothstep(0.06, 0.25, contrast);
+          mediump vec3 edgeBlend = gradX > gradY ? (n + s) * 0.5 : (e + w) * 0.5;
           rgb = mix(rgb, edgeBlend, jagginess * 0.55);
         }
 
-        // 3. Luminance-clamped RCAS-inspired adaptive sharpening (preserves buildings, road lines, cars without halos)
+        // 3. Luminance-clamped RCAS-inspired adaptive sharpening
         if (uSharpness > 0.001) {
-          float lC = luma(rgb);
-          float lAvg = (lN + lS + lE + lW) * 0.25;
-          float localMax = max(max(lN, lS), max(lE, lW));
-          float localMin = min(min(lN, lS), min(lE, lW));
-          float contrast = clamp(localMax - localMin, 0.0, 0.42);
-          float delta = lC - lAvg;
-          float maxBoost = 0.085 * uSharpness;
-          float clampedDelta = clamp(delta * (uSharpness * 1.15 * (1.0 - contrast * 0.72)), -maxBoost, maxBoost);
+          mediump float lC = luma(rgb);
+          mediump float lAvg = (lN + lS + lE + lW) * 0.25;
+          mediump float localMax = max(max(lN, lS), max(lE, lW));
+          mediump float localMin = min(min(lN, lS), min(lE, lW));
+          mediump float contrast = clamp(localMax - localMin, 0.0, 0.42);
+          mediump float delta = lC - lAvg;
+          mediump float maxBoost = 0.085 * uSharpness;
+          mediump float clampedDelta = clamp(delta * (uSharpness * 1.15 * (1.0 - contrast * 0.72)), -maxBoost, maxBoost);
           rgb = max(vec3(0.0), rgb + rgb * (clampedDelta / max(lC, 0.05)));
         }
 
@@ -283,6 +300,7 @@ export class PostProcessingPipeline {
   private hasPrevCamera = false;
   private prevFov = 58;
   private forceStaticFrame = false;
+  private lastTemporalTex: THREE.Texture | null = null;
 
   // Fallback tracking
   private activeMode: AnrStageMode = 'spatial+temporal';
@@ -365,6 +383,7 @@ export class PostProcessingPipeline {
     this.historyValid = false;
     this.historyAgeFrames = 0;
     this.hasPrevCamera = false;
+    this.lastTemporalTex = null;
   }
 
   private recomputeDimensions(): void {
@@ -514,7 +533,7 @@ export class PostProcessingPipeline {
     _prevCamForward.copy(_camForward);
     this.prevFov = curFov;
 
-    return dist > 11.0 || dotFwd < 0.72 || fovDelta > 6.5;
+    return dist > 7.5 || dotFwd < 0.78 || fovDelta > 5.0;
   }
 
   render(scene: THREE.Scene, camera: THREE.Camera, isStaticFrame = false): void {
@@ -540,7 +559,8 @@ export class PostProcessingPipeline {
 
       let jitterX = 0;
       let jitterY = 0;
-      if (useTemporal && !this.forceStaticFrame) {
+      // Keep cut frame 0 crisp & unjittered; only jitter active temporal frames
+      if (useTemporal && !this.forceStaticFrame && this.historyValid) {
         const phase = this.frameIndex % HALTON_8.length;
         jitterX = HALTON_8[phase][0];
         jitterY = HALTON_8[phase][1];
@@ -549,10 +569,9 @@ export class PostProcessingPipeline {
         camera.projectionMatrix.elements[9] = savedProj9 + (jitterY * 2) / this.internalHeight;
       }
 
-      // 1. Render 3D scene into internal-resolution target (resets renderer.info.render at start)
+      // 1. Render 3D scene into internal-resolution target (autoClear handles color+depth clear)
       this.renderer.info.autoReset = true;
       this.renderer.setRenderTarget(this.sceneRT);
-      this.renderer.clear();
       this.renderer.render(scene, camera);
 
       // Keep scene drawCalls & triangles intact across ANR reconstruction passes
@@ -577,65 +596,78 @@ export class PostProcessingPipeline {
           this.hasPrevCamera = true;
         }
 
-        const readIdx = 1 - this.historyWriteIdx;
-        const readRT = this.historyRTs[readIdx];
-        const writeRT = this.historyRTs[this.historyWriteIdx];
-
-        if (this.historyValid) {
-          _reprojMatrix.multiplyMatrices(_prevViewProj, _curInvViewProj);
+        // Skip redundant temporal history pass when paused/static with valid history
+        if (this.forceStaticFrame && this.historyValid && !isCut && this.lastTemporalTex) {
+          reconstructedTex = this.lastTemporalTex;
         } else {
-          _reprojMatrix.identity();
-        }
+          const readIdx = 1 - this.historyWriteIdx;
+          const readRT = this.historyRTs[readIdx];
+          const writeRT = this.historyRTs[this.historyWriteIdx];
 
-        // Optional future neural reconstruction hook slot
-        const neuralHook = this.anr.getNeuralHook();
-        let hookResult: THREE.Texture | null = null;
-        if (neuralHook && neuralHook.isReady()) {
-          hookResult = neuralHook.processFrame({
-            colorTexture: this.sceneRT.texture,
-            depthTexture: this.sceneDepthTex,
-            internalWidth: this.internalWidth,
-            internalHeight: this.internalHeight,
-            displayWidth: this.displayWidth,
-            displayHeight: this.displayHeight,
-            jitterX,
-            jitterY,
-            reprojMatrix: _reprojMatrix,
-            historyValid: this.historyValid,
-          });
-        }
+          if (this.historyValid) {
+            _reprojMatrix.multiplyMatrices(_prevViewProj, _curInvViewProj);
+          } else {
+            _reprojMatrix.identity();
+          }
 
-        if (hookResult) {
-          reconstructedTex = hookResult;
-        } else {
-          this.temporalMat.uniforms.tCurrent.value = this.sceneRT.texture;
-          this.temporalMat.uniforms.tHistory.value = readRT.texture;
-          this.temporalMat.uniforms.tDepth.value = this.sceneDepthTex;
-          this.temporalMat.uniforms.uJitterUv.value.set(
-            jitterX / this.internalWidth,
-            jitterY / this.internalHeight
-          );
-          this.temporalMat.uniforms.uReprojMatrix.value.copy(_reprojMatrix);
-          this.temporalMat.uniforms.uHistoryValid.value = this.historyValid ? 1.0 : 0.0;
+          // Optional future neural reconstruction hook slot
+          const neuralHook = this.anr.getNeuralHook();
+          let hookResult: THREE.Texture | null = null;
+          if (neuralHook && neuralHook.isReady()) {
+            hookResult = neuralHook.processFrame({
+              colorTexture: this.sceneRT.texture,
+              depthTexture: this.sceneDepthTex,
+              internalWidth: this.internalWidth,
+              internalHeight: this.internalHeight,
+              displayWidth: this.displayWidth,
+              displayHeight: this.displayHeight,
+              jitterX,
+              jitterY,
+              reprojMatrix: _reprojMatrix,
+              historyValid: this.historyValid,
+            });
+          }
 
-          this.fsQuad.material = this.temporalMat;
-          this.renderer.setRenderTarget(writeRT);
-          this.fsQuad.render(this.renderer);
+          if (hookResult) {
+            reconstructedTex = hookResult;
+          } else {
+            this.temporalMat.uniforms.tCurrent.value = this.sceneRT.texture;
+            this.temporalMat.uniforms.tHistory.value = readRT.texture;
+            this.temporalMat.uniforms.tDepth.value = this.sceneDepthTex;
+            this.temporalMat.uniforms.uJitterUv.value.set(
+              jitterX / this.internalWidth,
+              jitterY / this.internalHeight
+            );
+            this.temporalMat.uniforms.uReprojMatrix.value.copy(_reprojMatrix);
+            this.temporalMat.uniforms.uHistoryValid.value = this.historyValid ? 1.0 : 0.0;
 
-          reconstructedTex = writeRT.texture;
-          this.historyWriteIdx = 1 - this.historyWriteIdx;
-          this.historyValid = true;
-          this.historyAgeFrames = Math.min(9999, this.historyAgeFrames + 1);
+            this.fsQuad.material = this.temporalMat;
+            this.renderer.setRenderTarget(writeRT);
+            this.fsQuad.render(this.renderer);
+
+            reconstructedTex = writeRT.texture;
+            this.lastTemporalTex = writeRT.texture;
+            this.historyWriteIdx = 1 - this.historyWriteIdx;
+            this.historyValid = true;
+            this.historyAgeFrames = Math.min(9999, this.historyAgeFrames + 1);
+          }
         }
 
         _prevViewProj.copy(_curViewProj);
       }
 
       // 3. Final ANR Spatial Super-Resolution + Edge-Aware Sharpening + Tone Mapping + sRGB Output (1 pass to screen)
+      const upscalingActive =
+        this.internalWidth < this.displayWidth || this.internalHeight < this.displayHeight ? 1.0 : 0.0;
+      const applyEdgeAa = this.aaEnabled && !useTemporal && this.activeMsaa === 0 ? 1.0 : 0.0;
+      const needsNeighborTaps =
+        upscalingActive > 0.5 || this.sharpness > 0.001 || applyEdgeAa > 0.5 ? 1.0 : 0.0;
+
       this.spatialMat.uniforms.tInput.value = reconstructedTex;
       this.spatialMat.uniforms.uSharpness.value = this.sharpness;
-      this.spatialMat.uniforms.uApplyEdgeAA.value =
-        this.aaEnabled && !useTemporal && this.activeMsaa === 0 ? 1.0 : 0.0;
+      this.spatialMat.uniforms.uApplyEdgeAA.value = applyEdgeAa;
+      this.spatialMat.uniforms.uUpscalingActive.value = upscalingActive;
+      this.spatialMat.uniforms.uNeedsNeighborTaps.value = needsNeighborTaps;
       this.spatialMat.uniforms.toneMappingExposure.value = this.renderer.toneMappingExposure;
 
       this.fsQuad.material = this.spatialMat;
@@ -694,6 +726,7 @@ export class PostProcessingPipeline {
   }
 
   private disposeHistoryRTs(): void {
+    this.lastTemporalTex = null;
     if (this.historyRTs) {
       this.historyRTs[0].dispose();
       this.historyRTs[1].dispose();

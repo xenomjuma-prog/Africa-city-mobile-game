@@ -275,11 +275,14 @@ export class GameEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.anr = new AnrController(this.renderer, this.isSoftwareGl);
+    const initLimits = this.anr.getConstrainedLimits(this.settings.graphics);
     this.renderer.setPixelRatio(this.computeTargetPixelRatio(this.settings.graphics));
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = this.settings.shadowQuality !== 'off' && !this.isSoftwareGl;
     this.renderer.shadowMap.type =
-      this.settings.shadowQuality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      this.settings.shadowQuality === 'high' && initLimits.maxShadowSize > 1024
+        ? THREE.PCFSoftShadowMap
+        : THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -309,6 +312,9 @@ export class GameEngine {
       this.city.streetlightPositions,
       this.city.nightEmissiveMaterials,
       this.isSoftwareGl
+    );
+    this.dayNight.setMobileConstraint(
+      this.anr.capabilities.isAndroidDevice || this.anr.capabilities.isMaliG57Class
     );
     this.dayNight.registerWetSurfaces(this.city.wetSurfaces);
     this.dayNight.registerLampPoolMaterial(this.city.lampPoolMat, 0.36);
@@ -863,6 +869,7 @@ export class GameEngine {
         this.player.rig.root.rotation.order = 'XYZ';
         this.player.teleport(ex.x, ex.z, ex.yaw);
         this.cameraRig.snapBehind(this.player.position, this.player.yaw, false);
+        this.postPipeline.invalidateTemporalHistory();
         this.audio.playDoorToggle();
         this.toast(`Disembarked · ${ex.station.shortName}`, undefined, 'info');
         this.emitHud();
@@ -877,6 +884,7 @@ export class GameEngine {
         this.player.rig.root.rotation.order = 'XYZ';
         this.player.teleport(ex.x, ex.z, ex.yaw);
         this.cameraRig.snapBehind(this.player.position, this.player.yaw, false);
+        this.postPipeline.invalidateTemporalHistory();
         this.audio.setNganyaMusic(false);
         this.audio.playDoorSlide(true);
         this.toast(ex.stageName ? `Alighted · ${ex.stageName}` : 'Alighted Matatu', undefined, 'info');
@@ -897,6 +905,7 @@ export class GameEngine {
       this.collisions.resolveCircle(ex.x, ex.z, 0.7, safe);
       this.player.teleport(safe.x, safe.z, ex.yaw);
       this.cameraRig.snapBehind(this.player.position, this.player.yaw, false);
+      this.postPipeline.invalidateTemporalHistory();
       this.audio.playDoorToggle();
       this.emitHud();
       return true;
@@ -918,6 +927,7 @@ export class GameEngine {
     }
     this.player.hiddenInCar = true;
     this.player.ridingBike = false;
+    this.postPipeline.invalidateTemporalHistory();
     this.audio.playDoorToggle();
     this.audio.playTrainHorn();
     this.toast(`Boarded ${res.train.spec.name}`, `${res.station.shortName} · ${fareNote} · C Camera`, 'green');
@@ -943,6 +953,7 @@ export class GameEngine {
     this.transportStats.matatuRides += 1;
     this.player.hiddenInCar = true;
     this.player.ridingBike = false;
+    this.postPipeline.invalidateTemporalHistory();
     this.audio.playDoorSlide(true);
     this.audio.playMatatuHorn(res.vehicleType);
     this.audio.setNganyaMusic(res.isNganya);
@@ -960,6 +971,7 @@ export class GameEngine {
     if (!res.ok) return;
     this.player.hiddenInCar = true;
     this.player.ridingBike = false;
+    this.postPipeline.invalidateTemporalHistory();
     this.audio.playDoorToggle();
     if (res.kind === 'helicopter') {
       this.toast(`Flying ${res.name}`, 'SPACE Climb · SHIFT Descend · WASD Move · C View', 'info');
@@ -1362,6 +1374,7 @@ export class GameEngine {
         } else {
           this.audio.playDoorToggle();
         }
+        this.postPipeline.invalidateTemporalHistory();
       }
       this.emitHud();
       return;
@@ -1407,6 +1420,7 @@ export class GameEngine {
           this.audio.setNganyaMusic(true);
           this.audio.playMatatuHorn('nganya');
         }
+        this.postPipeline.invalidateTemporalHistory();
         this.missions.notifyEnteredVehicle(
           entered.spec.type,
           (obj) => this.handleObjectiveComplete(obj),
@@ -1903,12 +1917,13 @@ export class GameEngine {
     const dpr = window.devicePixelRatio || 1;
     const texCap =
       this.settings.textureQuality === 'ultra' ? 2.5 : this.settings.textureQuality === 'high' ? 2.0 : 1.5;
-    const profileCap = ANR_PROFILES[quality].maxDpr;
+    const profileCap = this.anr.getConstrainedLimits(quality).maxDpr;
     return Math.max(1.0, Math.min(dpr, texCap, profileCap));
   }
 
   private syncPostPipeline(): void {
     const profile = ANR_PROFILES[this.effectiveQuality];
+    const limits = this.anr.getConstrainedLimits(this.effectiveQuality);
     const effectiveScale = this.anr.computeEffectiveInternalScale(this.settings);
     this.dynamicPrScale = effectiveScale;
 
@@ -1921,7 +1936,7 @@ export class GameEngine {
         this.settings.anrTemporalEnabled !== false &&
         this.effectiveQuality !== 'low',
       sharpness: this.settings.anrSharpness ?? profile.defaultSharpness,
-      desiredMsaa: profile.msaaWhenNoTemporal,
+      desiredMsaa: limits.msaaWhenNoTemporal,
     });
 
     const w = Math.max(1, this.container.clientWidth);
@@ -1940,15 +1955,12 @@ export class GameEngine {
     this.trafficDensityScale = trafficScale;
     this.allowTemporal = allowTemporalOverride && this.settings.anrTemporalEnabled !== false;
 
+    const limits = this.anr.getConstrainedLimits(quality);
     const aniso = !this.settings.anisotropicFiltering
       ? 1
-      : quality === 'low'
-      ? Math.min(ANR_PROFILES.low.maxAnisotropy, this.maxAniso)
-      : quality === 'medium'
-      ? Math.min(ANR_PROFILES.medium.maxAnisotropy, this.maxAniso)
-      : this.settings.textureQuality === 'ultra'
+      : quality === 'high' && this.settings.textureQuality === 'ultra' && limits.maxShadowSize > 1024
       ? Math.min(16, this.maxAniso)
-      : Math.min(ANR_PROFILES.high.maxAnisotropy, this.maxAniso);
+      : Math.min(limits.maxAnisotropy, this.maxAniso);
     this.textures.setAnisotropy(aniso);
     this.city.applyQuality(quality, this.getDetailTier());
     setVehicleQuality(quality);
@@ -1968,7 +1980,9 @@ export class GameEngine {
       this.renderer.setPixelRatio(targetPr);
       this.renderer.shadowMap.enabled = quality !== 'low' && this.settings.shadowQuality !== 'off';
       this.renderer.shadowMap.type =
-        this.settings.shadowQuality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+        this.settings.shadowQuality === 'high' && limits.maxShadowSize > 1024
+          ? THREE.PCFSoftShadowMap
+          : THREE.PCFShadowMap;
     }
     this.syncPostPipeline();
     this.pauseRenderDirty = true;
@@ -2550,12 +2564,18 @@ export class GameEngine {
           },
           this.dayNight.wetness,
           this.effectiveQuality !== 'low',
-          !av ? this.player.position : undefined
+          !av ? this.player.position : undefined,
+          this.viewDistanceScale
         );
       }
 
       this.airport.update(simDt, this.dayNight.nightFactor, focusPos);
-      const doorEvents = this.railway.update(simDt, this.dayNight.nightFactor, focusPos);
+      const doorEvents = this.railway.update(
+        simDt,
+        this.dayNight.nightFactor,
+        focusPos,
+        this.viewDistanceScale
+      );
       if (doorEvents.length > 0) {
         this.npcs.crowd.syncTrainDoorEvents(doorEvents, this.dayNight.getTimePeriod());
       }
@@ -2566,7 +2586,8 @@ export class GameEngine {
         this.dayNight.nightFactor,
         this.dayNight.getTimePeriod(),
         this.collisions,
-        this.vehicles.vehicles
+        this.vehicles.vehicles,
+        this.viewDistanceScale
       );
 
       // Build aviation arcade input without allocating
@@ -2623,7 +2644,9 @@ export class GameEngine {
         },
         (msg) => {
           this.toast('Safety Recovery', msg, 'info');
-        }
+        },
+        focusY,
+        this.viewDistanceScale
       );
     }
 
@@ -2786,7 +2809,13 @@ export class GameEngine {
         isPlayerDriving: Boolean(av),
         playerSpeed: av ? Math.abs(av.speed) : 0,
       });
-      this.traffic.update(simDt, focusPos, this.vehicles.vehicles, this.dayNight.nightFactor);
+      this.traffic.update(
+        simDt,
+        focusPos,
+        this.vehicles.vehicles,
+        this.dayNight.nightFactor,
+        this.viewDistanceScale
+      );
 
       // Update location- and time-aware ambient crowd audio at ~4 Hz
       this.crowdAudioTimer -= simDt;
@@ -3170,8 +3199,11 @@ export class GameEngine {
       resolutionScale: this.dynamicPrScale,
       isSoftwareGl: this.isSoftwareGl,
       diagnostics: {
+        onePercentLowFps: loopStats.onePercentLowFps,
         avgFrameMs: loopStats.avgFrameMs,
         p95FrameMs: loopStats.p95FrameMs,
+        minFrameMs: loopStats.minFrameMs,
+        maxFrameMs: loopStats.maxFrameMs,
         simCostMs: loopStats.simCostMs,
         renderCostMs: loopStats.renderCostMs,
         simStepsPerFrame: loopStats.simStepsLastFrame,
