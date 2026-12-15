@@ -7,6 +7,7 @@ interface MainMenuProps {
   savedAtLabel: string | null;
   isOnline: boolean;
   isLegacySave?: boolean;
+  updateRequired?: boolean;
   onPlay: () => void;
   onNewGame: () => void;
   onWatchIntro: () => void;
@@ -20,6 +21,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   savedAtLabel,
   isOnline,
   isLegacySave = false,
+  updateRequired = false,
   onPlay,
   onNewGame,
   onWatchIntro,
@@ -30,6 +32,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [showLegacyModal, setShowLegacyModal] = useState(false);
 
   const handlePrimaryClick = () => {
+    if (updateRequired) return;
     if (hasSave && isLegacySave) {
       setShowLegacyModal(true);
       return;
@@ -86,12 +89,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         <div className="mt-7 flex flex-wrap items-center gap-3">
           <button
             type="button"
+            disabled={updateRequired}
             onClick={handlePrimaryClick}
-            className="inline-flex h-12 items-center gap-2.5 rounded-lg bg-[#e59a24] px-7 text-base font-bold text-[#0d1117] hover:bg-[#f3b444] active:scale-[0.98] transition-all shadow-lg cursor-pointer whitespace-nowrap"
+            className="inline-flex h-12 items-center gap-2.5 rounded-lg bg-[#e59a24] px-7 text-base font-bold text-[#0d1117] hover:bg-[#f3b444] active:scale-[0.98] transition-all shadow-lg cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Play className="h-5 w-5 fill-current" />
             <span>
-              {!hasSave
+              {updateRequired
+                ? 'Update Required'
+                : !hasSave
                 ? 'Start Chronicles'
                 : isLegacySave
                 ? 'Select Campaign'
@@ -101,8 +107,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
           <button
             type="button"
+            disabled={updateRequired}
             onClick={onWatchIntro}
-            className="game-surface inline-flex h-12 items-center gap-2 rounded-lg px-4 text-sm font-semibold text-white/90 hover:border-[#e59a24]/60 transition-colors cursor-pointer whitespace-nowrap"
+            className="game-surface inline-flex h-12 items-center gap-2 rounded-lg px-4 text-sm font-semibold text-white/90 hover:border-[#e59a24]/60 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Film className="h-4 w-4 text-[#38bdf8]" />
             <span>{hasSave ? 'Replay Introduction' : 'Watch Intro'}</span>
@@ -111,8 +118,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           {hasSave && (
             <button
               type="button"
+              disabled={updateRequired}
               onClick={onNewGame}
-              className="game-surface inline-flex h-12 items-center gap-2 rounded-lg px-4 text-sm font-semibold text-white/90 hover:border-white/35 transition-colors cursor-pointer whitespace-nowrap"
+              className="game-surface inline-flex h-12 items-center gap-2 rounded-lg px-4 text-sm font-semibold text-white/90 hover:border-white/35 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <RotateCcw className="h-4 w-4 text-white/70" />
               <span>New Game</span>

@@ -283,7 +283,11 @@ export default function App() {
       !savedDataRef.current.completedMissionIds.some((id) => id.startsWith('chron_'))
   );
 
+  const updateRequired =
+    updateState.updateAvailable || updateState.isUpdating || updateState.updateSuccess;
+
   const handlePlay = () => {
+    if (updateRequired) return;
     const eng = engineRef.current;
     if (!eng) return;
     eng.unlockAudio();
@@ -304,6 +308,7 @@ export default function App() {
   };
 
   const handleStartChroniclesFromLegacy = () => {
+    if (updateRequired) return;
     const eng = engineRef.current;
     if (!eng) return;
     eng.unlockAudio();
@@ -312,6 +317,7 @@ export default function App() {
   };
 
   const handleWatchIntro = () => {
+    if (updateRequired) return;
     const eng = engineRef.current;
     if (!eng) return;
     eng.unlockAudio();
@@ -324,6 +330,7 @@ export default function App() {
   };
 
   const handleNewGame = async () => {
+    if (updateRequired) return;
     const eng = engineRef.current;
     if (!eng) return;
     eng.unlockAudio();
@@ -401,6 +408,7 @@ export default function App() {
     setHousingModalOpen(false);
     setActiveEndingId(null);
     engineRef.current?.setMode('menu');
+    void updateState.checkForUpdates();
   };
 
   const handleToggleSprint = () => {
@@ -437,7 +445,7 @@ export default function App() {
 
   return (
     <div className="relative h-dvh w-dvw overflow-hidden bg-[#0d1117]">
-      <UpdateBanner updateState={updateState} />
+      <UpdateBanner updateState={updateState} blockingGate={mode === 'menu'} />
       {/* Isolated WebGL mount container (never torn down by React HUD updates) */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
@@ -465,6 +473,7 @@ export default function App() {
           savedAtLabel={formatSavedTime(lastSavedAt)}
           isOnline={isOnline}
           isLegacySave={isLegacySave}
+          updateRequired={updateRequired}
           onPlay={handlePlay}
           onWatchIntro={handleWatchIntro}
           onNewGame={() => void handleNewGame()}
