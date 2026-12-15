@@ -1,3 +1,5 @@
+import type { AFIMemoryStoreData, AFIProviderMode } from '../afi/types/AFITypes';
+
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type WeatherMode = 'clear' | 'rain';
 export type TimePeriod = 'Morning' | 'Afternoon' | 'Evening' | 'Night';
@@ -407,6 +409,8 @@ export interface GameSettings {
   anrResolutionScale?: number;
   anrSharpness?: number;
   anrTemporalEnabled?: boolean;
+  afiEnabled?: boolean;
+  afiProviderMode?: AFIProviderMode;
 }
 
 export type StreetHierarchy =
@@ -471,6 +475,7 @@ export interface SaveData {
   story?: StoryState;
   housing?: HousingState;
   npcMemory?: Record<string, NpcMemoryEntry>;
+  afiMemory?: AFIMemoryStoreData;
   transportStats?: {
     trainRides: number;
     flightsCompleted: number;
@@ -753,4 +758,6 @@ export const DEFAULT_SETTINGS: GameSettings = {
   anrResolutionScale: 0.85,
   anrSharpness: 0.38,
   anrTemporalEnabled: true,
+  afiEnabled: true,
+  afiProviderMode: 'local-only',
 };

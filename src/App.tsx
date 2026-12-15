@@ -587,7 +587,11 @@ export default function App() {
             engineRef.current?.setMode('paused');
           }}
           onToggleOfflineDialogue={(offline) =>
-            handleUpdateSettings({ ...settings, offlineDialogueOnly: offline })
+            handleUpdateSettings({
+              ...settings,
+              offlineDialogueOnly: offline,
+              afiProviderMode: offline ? 'local-only' : 'auto-fallback',
+            })
           }
         />
       )}

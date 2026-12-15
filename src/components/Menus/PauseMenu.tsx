@@ -2318,16 +2318,76 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   </div>
                 </div>
 
+                <div className="rounded-lg border border-white/10 bg-black/30 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#f3b444]">
+                      Africa Intelligence (AFI)
+                    </span>
+                    <label className="flex items-center gap-2 text-xs text-white/85 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.afiEnabled !== false}
+                        onChange={(e) =>
+                          onUpdateSettings({ ...settings, afiEnabled: e.target.checked })
+                        }
+                        className="accent-[#e59a24]"
+                      />
+                      <span>Enabled</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-black/45 p-1 text-[11px]">
+                    {(
+                      [
+                        ['local-only', 'Local-Only'],
+                        ['auto-fallback', 'Auto Fallback'],
+                        ['cloud-assisted', 'Cloud Assist'],
+                      ] as const
+                    ).map(([modeId, label]) => {
+                      const activeMode = settings.offlineDialogueOnly
+                        ? 'local-only'
+                        : settings.afiProviderMode ?? 'local-only';
+                      return (
+                        <button
+                          key={modeId}
+                          type="button"
+                          disabled={settings.afiEnabled === false}
+                          onClick={() =>
+                            onUpdateSettings({
+                              ...settings,
+                              afiProviderMode: modeId,
+                              offlineDialogueOnly: modeId === 'local-only',
+                            })
+                          }
+                          className={`rounded-md py-1.5 font-semibold cursor-pointer disabled:opacity-40 ${
+                            activeMode === modeId
+                              ? 'bg-[#e59a24] text-[#0d1117]'
+                              : 'text-white/70 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-white/55 leading-snug">
+                    Local-Only runs 100% offline inside Mji Mkuu with zero cloud or Gemini calls.
+                  </p>
+                </div>
+
                 <label className="flex items-center gap-2 text-white/80 cursor-pointer pt-1">
                   <input
                     type="checkbox"
                     checked={settings.offlineDialogueOnly}
                     onChange={(e) =>
-                      onUpdateSettings({ ...settings, offlineDialogueOnly: e.target.checked })
+                      onUpdateSettings({
+                        ...settings,
+                        offlineDialogueOnly: e.target.checked,
+                        afiProviderMode: e.target.checked ? 'local-only' : 'auto-fallback',
+                      })
                     }
                     className="accent-[#e59a24]"
                   />
-                  <span>Force offline predefined NPC dialogue (no API calls)</span>
+                  <span>Force offline NPC dialogue (zero Gemini API calls)</span>
                 </label>
 
                 <div className="pt-2">

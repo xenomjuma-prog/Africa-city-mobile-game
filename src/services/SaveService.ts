@@ -10,6 +10,7 @@ import {
   type SaveData,
   type StoryState,
 } from '../game/types';
+import { sanitizeAFIMemoryStore, syncAFIMemoryToLegacyMap } from '../afi/memory/MemoryMigration';
 import { createDefaultRelationships, createDefaultStoryState } from '../game/story/StoryCatalog';
 import { PLAYER_SPAWN } from '../game/world/CityData';
 
@@ -341,6 +342,15 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     ? [...new Set(obj.completedMissionIds.filter((x): x is string => typeof x === 'string'))]
     : def.completedMissionIds;
 
+  const sanitizedStory = sanitizeStoryState(obj.story, completedMissionIds);
+  const sanitizedLegacyMem = sanitizeNpcMemory(obj.npcMemory);
+  const sanitizedAfiMem = sanitizeAFIMemoryStore(
+    obj.afiMemory,
+    sanitizedLegacyMem,
+    sanitizedStory
+  );
+  const syncedLegacyMem = syncAFIMemoryToLegacyMap(sanitizedAfiMem, sanitizedLegacyMem);
+
   return {
     ...def,
     version: 2,
@@ -371,9 +381,10 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
       ? ((obj.timeOfDayHours % 24) + 24) % 24
       : def.timeOfDayHours,
     settings: sanitizeSettings(obj.settings),
-    story: sanitizeStoryState(obj.story, completedMissionIds),
+    story: sanitizedStory,
     housing: sanitizeHousingState(obj.housing),
-    npcMemory: sanitizeNpcMemory(obj.npcMemory),
+    npcMemory: syncedLegacyMem,
+    afiMemory: sanitizedAfiMem,
     transportStats: sanitizeTransportStats(obj.transportStats),
     discoveredStreetIds: Array.isArray(obj.discoveredStreetIds)
       ? [...new Set(obj.discoveredStreetIds.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))]
@@ -397,6 +408,16 @@ function sanitizeSettings(raw: unknown): SaveData['settings'] {
     anrSharpness: isFiniteNum(merged.anrSharpness)
       ? Math.max(0.0, Math.min(1.0, Math.round(merged.anrSharpness * 100) / 100))
       : DEFAULT_SETTINGS.anrSharpness,
+    afiEnabled:
+      typeof merged.afiEnabled === 'boolean'
+        ? merged.afiEnabled
+        : DEFAULT_SETTINGS.afiEnabled,
+    afiProviderMode:
+      merged.afiProviderMode === 'local-only' ||
+      merged.afiProviderMode === 'auto-fallback' ||
+      merged.afiProviderMode === 'cloud-assisted'
+        ? merged.afiProviderMode
+        : DEFAULT_SETTINGS.afiProviderMode,
   };
 }
 

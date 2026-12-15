@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AFICore } from '../../afi';
 import { AudioEngine } from '../audio/AudioEngine';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
 import {
@@ -1734,7 +1735,11 @@ export class GameEngine {
       for (const [npcKey, delta] of Object.entries(opt.relationshipDeltas)) {
         const key = npcKey as NpcId;
         const cur = this.story.relationships[key] ?? 0;
-        this.story.relationships[key] = THREE.MathUtils.clamp(cur + (delta ?? 0), -100, 100);
+        const nextScore = THREE.MathUtils.clamp(cur + (delta ?? 0), -100, 100);
+        this.story.relationships[key] = nextScore;
+        if (delta) {
+          AFICore.recordRelationshipChange(key, delta, nextScore, opt.outcomeTag);
+        }
       }
       if (opt.cashDelta) {
         this.currency = Math.max(0, this.currency + opt.cashDelta);
@@ -2711,6 +2716,15 @@ export class GameEngine {
     }
     this.audio.applySettings(next);
     VoiceService.setVolume(next.voiceVolume * next.masterVolume);
+    const providerMode =
+      next.offlineDialogueOnly
+        ? 'local-only'
+        : next.afiProviderMode ?? 'local-only';
+    AFICore.setConfig({
+      enabled: next.afiEnabled !== false,
+      providerMode,
+      defaultLanguage: next.language,
+    });
 
     const focus = this.activeInterior
       ? this.activeInterior.exitPos
@@ -2796,6 +2810,16 @@ export class GameEngine {
         }
       : createDefaultHousingState();
     this.npcMemory = data.npcMemory ? { ...data.npcMemory } : {};
+    AFICore.reset(false);
+    AFICore.syncFromSaveData({
+      afiMemory: data.afiMemory,
+      npcMemory: this.npcMemory,
+      story: this.story,
+      currency: this.currency,
+      housing: this.housing,
+      activeMissionId: data.activeMissionId,
+      completedMissionIds: data.completedMissionIds,
+    });
     this.discoveredStreetIds = new Set(data.discoveredStreetIds || []);
     this.transportStats = {
       trainRides: data.transportStats?.trainRides ?? 0,
@@ -2939,7 +2963,10 @@ export class GameEngine {
         visitedHomeIds: [...this.housing.visitedHomeIds],
         rentPaidAt: this.housing.rentPaidAt,
       },
-      npcMemory: { ...this.npcMemory },
+      npcMemory: AFICore.isEnabled()
+        ? AFICore.exportMemoryForSave(this.npcMemory).npcMemory
+        : { ...this.npcMemory },
+      afiMemory: AFICore.exportMemoryForSave(this.npcMemory).afiMemory,
       transportStats: {
         trainRides: this.transportStats.trainRides,
         flightsCompleted: this.transportStats.flightsCompleted,

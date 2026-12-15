@@ -8,6 +8,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { AFICore, buildAFIContextFromGameState, type AFIChoiceOption, type AFIDialogueResponse } from '../../afi';
 import {
   buildLiveEnvironmentSummary,
   buildNpcMemorySummary,
@@ -76,8 +77,12 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [voiceQuotaNotice, setVoiceQuotaNotice] = useState<string | null>(null);
   const [pendingOfflineText, setPendingOfflineText] = useState<string | null>(null);
+  const [afiChoices, setAfiChoices] = useState<AFIChoiceOption[] | undefined>(undefined);
+  const [afiToneBadge, setAfiToneBadge] = useState<string | null>(null);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
+  const conversationIdRef = useRef<string | null>(null);
   const voiceMutedRef = useRef(voiceMuted);
   const onEndRef = useRef(onEnd);
   onEndRef.current = onEnd;
@@ -88,7 +93,25 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
   const effectivelyMuted = voiceMuted || settingsMuted;
   voiceMutedRef.current = effectivelyMuted;
 
-  const canUseGemini = isOnline && aiConfigured && !settings.offlineDialogueOnly;
+  const afiActive = settings.afiEnabled !== false;
+  const effectiveProviderMode = settings.offlineDialogueOnly
+    ? 'local-only'
+    : settings.afiProviderMode ?? 'local-only';
+  const canUseGemini =
+    isOnline &&
+    aiConfigured &&
+    !settings.offlineDialogueOnly &&
+    effectiveProviderMode !== 'local-only';
+
+  const closeAndFlushConversation = () => {
+    VoiceService.stop();
+    const convId = conversationIdRef.current;
+    if (convId && afiActive) {
+      conversationIdRef.current = null;
+      void AFICore.endConversation(convId, false);
+    }
+    onEndRef.current();
+  };
 
   useEffect(() => {
     VoiceService.setVolume(
@@ -105,8 +128,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
-        VoiceService.stop();
-        onEndRef.current();
+        closeAndFlushConversation();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -116,9 +138,10 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
       VoiceService.setOnSpeakingChange(null);
       VoiceService.stop();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load persisted dialogue history & speak greeting on enter
+  // Load persisted dialogue history, start AFI session (when enabled), & speak greeting on enter
   useEffect(() => {
     if (!npc) return;
     let cancelled = false;
@@ -126,9 +149,49 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     setVoiceNote(null);
     setVoiceQuotaNotice(null);
     setPendingOfflineText(null);
+    setAfiChoices(undefined);
+    setAfiToneBadge(null);
 
-    void SaveService.loadDialogueHistory(npc.id).then((saved) => {
+    void SaveService.loadDialogueHistory(npc.id).then(async (saved) => {
       if (cancelled) return;
+
+      let greetingText = npc.greeting;
+      if (afiActive) {
+        try {
+          AFICore.setConfig({
+            enabled: true,
+            providerMode: effectiveProviderMode,
+            defaultLanguage: settings.language,
+          });
+          const startRes = await AFICore.startConversation({
+            npcId: npc.id,
+            playerId: 'juma',
+            missionId: hud.activeMission?.id ?? null,
+            language: settings.language,
+            context: buildAFIContextFromGameState({
+              hud,
+              story,
+              isOnline,
+              aiConfigured,
+            }),
+            existingTurns: saved.map((m) => ({
+              role: m.role,
+              text: m.text,
+              timestamp: m.timestamp,
+              source: m.source,
+            })),
+          });
+          if (cancelled) return;
+          conversationIdRef.current = startRes.conversationId;
+          if (startRes.greetingResponse) {
+            greetingText = startRes.greetingResponse.responseText;
+            setAfiToneBadge(`${startRes.greetingResponse.emotion} · AFI`);
+          }
+        } catch {
+          conversationIdRef.current = null;
+        }
+      }
+
       if (saved.length > 0) {
         setMessages(saved);
         const lastNpc = [...saved].reverse().find((m) => m.role === 'npc');
@@ -142,21 +205,21 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         const greetMsg: DialogueMessage = {
           id: `greet_${Date.now()}`,
           role: 'npc',
-          text: npc.greeting,
+          text: greetingText,
           timestamp: Date.now(),
           source: 'offline',
         };
         setMessages([greetMsg]);
         void SaveService.saveDialogueHistory(npc.id, [greetMsg]);
-        onRecordRef.current?.(npc.id, npc.greeting, 'greeting');
+        onRecordRef.current?.(npc.id, greetingText, 'greeting');
         if (!voiceMutedRef.current) {
-          void VoiceService.speak(npc.id, npc.greeting, canUseGemini, npc.meta).then((r) => {
+          void VoiceService.speak(npc.id, greetingText, canUseGemini, npc.meta).then((r) => {
             if (cancelled || voiceMutedRef.current) return;
             setVoiceNote(formatVoiceStatus(r));
             setVoiceQuotaNotice(r.code === 'QUOTA_EXHAUSTED' ? r.error || null : null);
           });
         } else {
-          VoiceService.startOfflineCadence(npc.greeting);
+          VoiceService.startOfflineCadence(greetingText);
           setVoiceNote('Subtitles only');
         }
       }
@@ -165,9 +228,14 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     return () => {
       cancelled = true;
       VoiceService.stop();
+      const convId = conversationIdRef.current;
+      if (convId && afiActive) {
+        conversationIdRef.current = null;
+        void AFICore.endConversation(convId, false);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [npcId]);
+  }, [npcId, afiActive]);
 
   useEffect(() => {
     if (showHistory && scrollRef.current) {
@@ -224,6 +292,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     setInput('');
     setApiError(null);
     setPendingOfflineText(null);
+    setAfiChoices(undefined);
     VoiceService.stop();
 
     const playerMsg: DialogueMessage = {
@@ -236,7 +305,50 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     setMessages(withPlayer);
     void SaveService.saveDialogueHistory(npc.id, withPlayer);
 
-    // Explicitly in offline mode -> use intelligent contextual local response
+    // Primary Path: AFRICA INTELLIGENCE (AFI) when enabled
+    if (afiActive && conversationIdRef.current && !forceOfflineReply) {
+      setLoading(true);
+      try {
+        AFICore.setConfig({
+          enabled: true,
+          providerMode: effectiveProviderMode,
+          defaultLanguage: settings.language,
+        });
+        const afiRes: AFIDialogueResponse = await AFICore.processMessage({
+          conversationId: conversationIdRef.current,
+          message: trimmed,
+          context: {
+            hud,
+            story,
+            isOnline,
+            aiConfigured,
+          },
+        });
+        if (!mountedRef.current) return;
+        setLoading(false);
+        setAfiChoices(afiRes.playerChoices);
+        setAfiToneBadge(
+          `${afiRes.emotion} · ${afiRes.intent}${
+            afiRes.providerUsed === 'gemini-adapter' ? ' · Cloud' : ' · AFI Offline'
+          }`
+        );
+        const usedCloud = afiRes.providerUsed === 'gemini-adapter';
+        await appendAndSpeakNpc(
+          withPlayer,
+          afiRes.responseText,
+          usedCloud ? 'gemini' : 'offline',
+          usedCloud,
+          trimmed
+        );
+        return;
+      } catch {
+        if (!mountedRef.current) return;
+        setLoading(false);
+        // Safe fallback below if AFI threw unexpectedly
+      }
+    }
+
+    // Fallback or AFI-Disabled Path: preserves full dialogue functionality even if AFI is turned off
     if (!canUseGemini || forceOfflineReply) {
       const reply =
         forceOfflineReply ||
@@ -249,7 +361,6 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
       return;
     }
 
-    // Online live Gemini AI dialogue through secure /api/npc/chat backend
     setLoading(true);
     const res = await GeminiService.sendNpcMessage(
       npc.id,
@@ -273,7 +384,6 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     if (res.ok) {
       await appendAndSpeakNpc(withPlayer, res.reply, 'gemini', true, trimmed);
     } else {
-      // Never silently spoof Gemini output: surface honest error + let player choose local fallback
       setApiError(res.error);
       setPendingOfflineText(trimmed);
     }
@@ -322,11 +432,12 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
 
   const relScore = story.relationships[npc.id as keyof typeof story.relationships] ?? 0;
   const relTier = getRelationshipTier(relScore);
-  const meetCount = npcMemory?.interactionCount ?? 0;
+  const afiMem = afiActive ? AFICore.getNPCMemory(npc.id) : null;
+  const meetCount = Math.max(npcMemory?.interactionCount ?? 0, afiMem?.interactionCount ?? 0);
 
   return (
     <div className="pointer-events-none safe-inset-pad fixed inset-0 z-30 flex flex-col justify-between sm:p-5">
-      {/* Top bar: speaker metadata + memory badge + close button keeping central 3D NPC face clear */}
+      {/* Top bar: speaker metadata + memory badge + close button */}
       <div className="flex items-start justify-between gap-3">
         <div className="pointer-events-auto game-surface rounded-lg px-3.5 py-2 max-w-md">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -361,7 +472,14 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
               </>
             )}
             <span aria-hidden="true">·</span>
-            <span>{canUseGemini ? 'Live AI Dialogue' : 'Offline Local Dialogue'}</span>
+            <span>
+              {afiActive
+                ? afiToneBadge ||
+                  (canUseGemini ? 'AFI + Cloud Assist' : 'AFI Offline Core')
+                : canUseGemini
+                ? 'Live AI Dialogue'
+                : 'Offline Local Dialogue'}
+            </span>
             {voiceNote && (
               <>
                 <span aria-hidden="true">·</span>
@@ -414,10 +532,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              VoiceService.stop();
-              onEnd();
-            }}
+            onClick={closeAndFlushConversation}
             className="game-surface flex h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white hover:border-[#e59a24] cursor-pointer whitespace-nowrap"
           >
             <X className="h-4 w-4" />
@@ -426,7 +541,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         </div>
       </div>
 
-      {/* Optional compact conversation history drawer on the side */}
+      {/* Optional compact conversation history drawer */}
       {showHistory && (
         <div
           ref={scrollRef}
@@ -439,7 +554,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
               onClick={() => onToggleOfflineDialogue(!settings.offlineDialogueOnly)}
               className="text-[#f3b444] hover:underline cursor-pointer"
             >
-              {settings.offlineDialogueOnly ? 'Switch to Live AI' : 'Use Offline Lines'}
+              {settings.offlineDialogueOnly ? 'Allow Cloud Assist' : 'Force Local Offline'}
             </button>
           </div>
           <div className="space-y-2">
@@ -450,7 +565,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
               >
                 <span className="text-[10px] text-white/45 mb-0.5">
                   {m.role === 'player' ? 'Juma' : npc.name}
-                  {m.source === 'offline' ? ' · Offline' : m.source === 'gemini' ? ' · AI' : ''}
+                  {m.source === 'offline' ? ' · Offline' : m.source === 'gemini' ? ' · Cloud' : ''}
                 </span>
                 <p
                   className={`max-w-[85%] rounded-md px-2.5 py-1.5 leading-snug ${
@@ -467,9 +582,8 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         </div>
       )}
 
-      {/* Bottom Cinematic Subtitle + Quick Replies + Freeform Input */}
+      {/* Bottom Cinematic Subtitle + Optional Narrative Choices + Quick Replies + Freeform Input */}
       <div className="pointer-events-auto mx-auto w-full max-w-3xl game-surface rounded-xl p-2.5 sm:p-4 shadow-2xl">
-        {/* Live Subtitle Line */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             {loading ? (
@@ -499,24 +613,32 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
           )}
         </div>
 
-        {/* Honest connectivity / API error bar */}
-        {(!isOnline || settings.offlineDialogueOnly) && (
+        {/* Narrative player choices shown only when genuinely prompted */}
+        {afiChoices && afiChoices.length > 0 && !loading && (
+          <div className="mt-2.5 flex flex-wrap gap-2 border-t border-white/10 pt-2">
+            {afiChoices.map((ch) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() => void handleSend(ch.playerText)}
+                className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 cursor-pointer"
+              >
+                {ch.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {(!isOnline || effectiveProviderMode === 'local-only') && (
           <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-amber-300/90">
             <span className="flex items-center gap-1.5">
               <WifiOff className="h-3.5 w-3.5 shrink-0" />
-              {!isOnline
-                ? 'Internet required for live Gemini AI dialogue. Using built-in offline responses.'
-                : 'Offline dialogue mode active — tap below to talk using built-in lines.'}
+              {afiActive
+                ? 'AFI Local Intelligence active — running 100% offline with zero Gemini API dependency.'
+                : !isOnline
+                ? 'Internet offline — using built-in local responses.'
+                : 'Offline dialogue mode active — zero cloud API calls.'}
             </span>
-            {isOnline && aiConfigured && (
-              <button
-                type="button"
-                onClick={() => onToggleOfflineDialogue(false)}
-                className="underline text-[#f3b444] shrink-0 cursor-pointer"
-              >
-                Enable Live AI
-              </button>
-            )}
           </div>
         )}
 
@@ -549,18 +671,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
               key={qp.label}
               type="button"
               disabled={loading}
-              onClick={() =>
-                void handleSend(
-                  qp.playerText,
-                  canUseGemini
-                    ? undefined
-                    : generateIntelligentOfflineReply(npc, qp.playerText, {
-                        hud,
-                        story,
-                        memory: npcMemory,
-                      })
-                )
-              }
+              onClick={() => void handleSend(qp.playerText)}
               className="shrink-0 rounded-lg border border-white/15 bg-white/6 px-2.5 py-1 sm:py-1.5 text-xs text-white/90 hover:border-[#e59a24]/70 hover:bg-[#e59a24]/15 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
             >
               {qp.label}
