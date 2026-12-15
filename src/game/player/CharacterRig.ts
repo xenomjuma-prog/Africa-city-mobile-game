@@ -33,7 +33,8 @@ export type HairStyle =
   | 'cap'
   | 'braids'
   | 'cornrows';
-export type CharacterAnimState = 'idle' | 'walk' | 'run' | 'jump' | 'talk' | 'wave' | 'sit';
+export type CharacterAnimState = 'idle' | 'walk' | 'run' | 'jump' | 'talk' | 'wave' | 'sit' | 'seated_talk';
+export type CharacterExpression = 'neutral' | 'happy' | 'laugh' | 'serious' | 'warm';
 export type FootwearMode = 'shoes' | 'barefoot';
 
 export interface CharacterAppearance {
@@ -1484,7 +1485,8 @@ export class CharacterRig {
     lipSyncAmplitude = 0,
     turnRate = 0,
     lookYaw = 0,
-    lookPitch = 0
+    lookPitch = 0,
+    expression: CharacterExpression = 'neutral'
   ): boolean {
     let footstep = false;
     const damp = 1 - Math.exp(-12 * dt);
@@ -1519,17 +1521,26 @@ export class CharacterRig {
       }
     }
     const blinkAmt = this.blinkProgress > 0 ? Math.sin(this.blinkProgress * Math.PI) : 0;
-    const lidRotX = this.baseLidRotX + blinkAmt * 1.12;
+    const laughSquint = expression === 'laugh' ? 0.22 : expression === 'happy' ? 0.09 : 0;
+    const lidRotX = this.baseLidRotX + blinkAmt * 1.12 + laughSquint;
     this.leftUpperLid.rotation.x = lidRotX;
     this.rightUpperLid.rotation.x = lidRotX;
 
-    // Subtle expressive eyebrow lift during speech / wave / sprint focus
+    // Subtle expressive eyebrow lift during speech / wave / mood expressions
+    const moodBrowOffset =
+      expression === 'serious'
+        ? -0.0036
+        : expression === 'laugh'
+        ? 0.0046
+        : expression === 'happy' || expression === 'warm'
+        ? 0.0024
+        : 0;
     const browLift =
-      state === 'talk' || this.waveTimer > 0
+      (state === 'talk' || state === 'seated_talk' || this.waveTimer > 0
         ? 0.0022 + Math.min(1, lipSyncAmplitude) * 0.0038
         : state === 'run'
-          ? -0.0018
-          : 0;
+        ? -0.0018
+        : 0) + moodBrowOffset;
     this.leftBrowRidge.position.y = THREE.MathUtils.lerp(
       this.leftBrowRidge.position.y,
       this.baseBrowY + browLift,
@@ -1540,15 +1551,19 @@ export class CharacterRig {
       this.baseBrowY + browLift,
       damp
     );
+    const browTilt = expression === 'serious' ? 0.12 : expression === 'laugh' ? -0.08 : 0;
+    this.leftBrowRidge.rotation.z = THREE.MathUtils.lerp(this.leftBrowRidge.rotation.z, -browTilt, damp);
+    this.rightBrowRidge.rotation.z = THREE.MathUtils.lerp(this.rightBrowRidge.rotation.z, browTilt, damp);
 
-    // Viseme-inspired lip-sync mouth opening (cleanly hidden when silent so sculpted lips stay crisp!)
-    const amp = Math.min(1, lipSyncAmplitude);
+    // Viseme-inspired lip-sync + laugh mouth animation
+    const baseAmp = Math.min(1, lipSyncAmplitude);
+    const amp = expression === 'laugh' ? Math.max(baseAmp, 0.34 + 0.22 * Math.sin(this.talkGestureTimer * 4.5)) : baseAmp;
     if (amp > 0.03) {
       this.visemeClock += dt * (9.5 + amp * 7.5);
       const vowelRound = Math.sin(this.visemeClock * 1.37) * 0.5 + 0.5;
       this.mouthCavity.visible = true;
       this.lowerLipAnim.visible = true;
-      this.teethLine.visible = amp > 0.18;
+      this.teethLine.visible = amp > 0.18 || expression === 'laugh' || expression === 'happy';
       this.mouthCavity.scale.y = THREE.MathUtils.lerp(
         this.mouthCavity.scale.y,
         0.18 + amp * (0.42 + vowelRound * 0.25),
@@ -1556,7 +1571,7 @@ export class CharacterRig {
       );
       this.mouthCavity.scale.x = THREE.MathUtils.lerp(
         this.mouthCavity.scale.x,
-        1.08 - vowelRound * 0.26,
+        (expression === 'laugh' ? 1.24 : 1.08) - vowelRound * 0.26,
         1 - Math.exp(-20 * dt)
       );
       this.lowerLipAnim.position.y =
@@ -1704,11 +1719,18 @@ export class CharacterRig {
       rightCurl = 0.14;
       leftSplay = 0.55;
       rightSplay = 0.55;
-    } else if (state === 'sit') {
+    } else if (state === 'sit' || state === 'seated_talk') {
+      this.talkGestureTimer += dt * (2.2 + amp * 2.2);
+      const isActiveSpeak = state === 'seated_talk';
+      const g = isActiveSpeak ? Math.sin(this.talkGestureTimer) : 0;
+      const g2 = isActiveSpeak ? Math.cos(this.talkGestureTimer * 0.72) : 0;
+      const laughBounce = expression === 'laugh' ? Math.sin(this.talkGestureTimer * 4.8) * 0.045 : 0;
+      const leanForward = expression === 'serious' ? 0.17 : expression === 'laugh' ? 0.04 : 0.11;
+
       this.hipsBone.position.y = THREE.MathUtils.lerp(this.hipsBone.position.y, 0.67, damp);
       this.hipsBone.rotation.set(0, 0, 0);
-      this.spineBone.rotation.set(0.11, 0, 0);
-      this.chestBone.rotation.set(0.13, 0, 0);
+      this.spineBone.rotation.set(leanForward + laughBounce * 0.4, g2 * 0.03, 0);
+      this.chestBone.rotation.set(leanForward + 0.03 + laughBounce * 0.7, g2 * 0.04, 0);
       this.leftHip.rotation.x = THREE.MathUtils.lerp(this.leftHip.rotation.x, -1.06, damp);
       this.rightHip.rotation.x = THREE.MathUtils.lerp(this.rightHip.rotation.x, -1.06, damp);
       this.leftHip.rotation.z = THREE.MathUtils.lerp(this.leftHip.rotation.z, -0.20, damp);
@@ -1717,14 +1739,69 @@ export class CharacterRig {
       this.rightKnee.rotation.x = THREE.MathUtils.lerp(this.rightKnee.rotation.x, 1.16, damp);
       this.leftAnkle.rotation.x = THREE.MathUtils.lerp(this.leftAnkle.rotation.x, 0.14, damp);
       this.rightAnkle.rotation.x = THREE.MathUtils.lerp(this.rightAnkle.rotation.x, 0.14, damp);
-      this.leftShoulder.rotation.x = THREE.MathUtils.lerp(this.leftShoulder.rotation.x, -0.82, damp);
-      this.rightShoulder.rotation.x = THREE.MathUtils.lerp(this.rightShoulder.rotation.x, -0.82, damp);
-      this.leftShoulder.rotation.z = THREE.MathUtils.lerp(this.leftShoulder.rotation.z, -0.10, damp);
-      this.rightShoulder.rotation.z = THREE.MathUtils.lerp(this.rightShoulder.rotation.z, 0.10, damp);
-      this.leftElbow.rotation.x = THREE.MathUtils.lerp(this.leftElbow.rotation.x, -0.28, damp);
-      this.rightElbow.rotation.x = THREE.MathUtils.lerp(this.rightElbow.rotation.x, -0.28, damp);
-      leftCurl = 0.85;
-      rightCurl = 0.85;
+
+      if (isActiveSpeak && (amp > 0.05 || expression === 'laugh' || expression === 'serious')) {
+        const gest = 0.24 + amp * 0.42;
+        this.rightShoulder.rotation.x = THREE.MathUtils.lerp(
+          this.rightShoulder.rotation.x,
+          -0.78 - g * 0.22 * gest,
+          damp
+        );
+        this.rightShoulder.rotation.z = THREE.MathUtils.lerp(
+          this.rightShoulder.rotation.z,
+          0.14 + Math.abs(g2) * 0.08,
+          damp
+        );
+        this.rightElbow.rotation.x = THREE.MathUtils.lerp(
+          this.rightElbow.rotation.x,
+          -0.96 + g * 0.22,
+          damp
+        );
+        this.rightWrist.rotation.y = THREE.MathUtils.lerp(this.rightWrist.rotation.y, 0.45 + g * 0.18, damp);
+
+        this.leftShoulder.rotation.x = THREE.MathUtils.lerp(
+          this.leftShoulder.rotation.x,
+          -0.72 + g2 * 0.14 * gest,
+          damp
+        );
+        this.leftShoulder.rotation.z = THREE.MathUtils.lerp(this.leftShoulder.rotation.z, -0.11, damp);
+        this.leftElbow.rotation.x = THREE.MathUtils.lerp(
+          this.leftElbow.rotation.x,
+          -0.64 - g2 * 0.12,
+          damp
+        );
+        this.leftWrist.rotation.y = THREE.MathUtils.lerp(this.leftWrist.rotation.y, -0.25, damp);
+
+        this.headGroup.rotation.x = THREE.MathUtils.lerp(
+          this.headGroup.rotation.x,
+          (expression === 'serious' ? 0.05 : -0.02) + g * 0.06 * (0.35 + amp) + laughBounce + clampedLookPitch,
+          damp
+        );
+        this.headGroup.rotation.y = THREE.MathUtils.lerp(
+          this.headGroup.rotation.y,
+          g2 * 0.09 + clampedLookYaw,
+          damp
+        );
+        leftCurl = 0.24;
+        rightCurl = 0.16 - amp * 0.06;
+        leftSplay = 0.22;
+        rightSplay = 0.44 + amp * 0.25;
+      } else {
+        this.leftShoulder.rotation.x = THREE.MathUtils.lerp(this.leftShoulder.rotation.x, -0.82, damp);
+        this.rightShoulder.rotation.x = THREE.MathUtils.lerp(this.rightShoulder.rotation.x, -0.82, damp);
+        this.leftShoulder.rotation.z = THREE.MathUtils.lerp(this.leftShoulder.rotation.z, -0.10, damp);
+        this.rightShoulder.rotation.z = THREE.MathUtils.lerp(this.rightShoulder.rotation.z, 0.10, damp);
+        this.leftElbow.rotation.x = THREE.MathUtils.lerp(this.leftElbow.rotation.x, -0.28, damp);
+        this.rightElbow.rotation.x = THREE.MathUtils.lerp(this.rightElbow.rotation.x, -0.28, damp);
+        this.headGroup.rotation.x = THREE.MathUtils.lerp(
+          this.headGroup.rotation.x,
+          (expression === 'serious' ? 0.05 : -0.02) + clampedLookPitch,
+          damp
+        );
+        this.headGroup.rotation.y = THREE.MathUtils.lerp(this.headGroup.rotation.y, clampedLookYaw, damp);
+        leftCurl = 0.65;
+        rightCurl = 0.65;
+      }
     } else if (state === 'talk') {
       this.talkGestureTimer += dt * (2.6 + amp * 2.5);
       const g = Math.sin(this.talkGestureTimer);
@@ -1878,7 +1955,7 @@ export class CharacterRig {
       );
     }
 
-    if (state !== 'sit') {
+    if (state !== 'sit' && state !== 'seated_talk') {
       // Natural tiny subtle stance angle (feet not locked parallel touching each other)
       const stanceZ = state === 'idle' ? 0.018 : 0.0;
       this.leftHip.rotation.z = THREE.MathUtils.lerp(this.leftHip.rotation.z, -stanceZ, damp);

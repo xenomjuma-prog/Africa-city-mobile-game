@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CollisionSystem } from '../physics/CollisionSystem';
-import { CharacterRig, type CharacterAppearance } from '../player/CharacterRig';
+import { CharacterRig, type CharacterAppearance, type CharacterExpression } from '../player/CharacterRig';
 import type { InteriorDoorInfo, InteriorId, NearbyInteraction } from '../types';
 
 export type InteriorPropAction =
@@ -19,7 +19,8 @@ export type InteriorPropAction =
       label: string;
     }
   | { type: 'rest'; title: string; detail: string }
-  | { type: 'info'; title: string; detail: string };
+  | { type: 'info'; title: string; detail: string }
+  | { type: 'malik_booth' };
 
 export interface InteriorInteractable {
   id: string;
@@ -594,8 +595,62 @@ export class InteriorManager {
     this.emissives.length = 0;
     this.emberMat = null;
     this.fountainWater = null;
+    this.malikCafeActor = null;
+    this.malikCafeSceneState.active = false;
     this.activeDoor = null;
     this.lightModeIdx = 0;
+  }
+
+  private malikCafeActor: {
+    rig: CharacterRig;
+    chairX: number;
+    chairY: number;
+    chairZ: number;
+    jumaChairX: number;
+    jumaChairZ: number;
+    tableX: number;
+    tableZ: number;
+    yaw: number;
+  } | null = null;
+
+  private malikCafeSceneState: {
+    active: boolean;
+    speaking: boolean;
+    amp: number;
+    expression: CharacterExpression;
+  } = {
+    active: false,
+    speaking: false,
+    amp: 0,
+    expression: 'neutral',
+  };
+
+  setMalikCafeSceneState(
+    active: boolean,
+    speaking = false,
+    amp = 0,
+    expression: CharacterExpression = 'neutral'
+  ): void {
+    this.malikCafeSceneState.active = active;
+    this.malikCafeSceneState.speaking = speaking;
+    this.malikCafeSceneState.amp = amp;
+    this.malikCafeSceneState.expression = expression;
+  }
+
+  getStationCafeSeats(): {
+    floorY: number;
+    malikPos: { x: number; y: number; z: number; yaw: number };
+    jumaPos: { x: number; y: number; z: number; yaw: number };
+    tablePos: { x: number; y: number; z: number };
+  } | null {
+    if (!this.malikCafeActor) return null;
+    const m = this.malikCafeActor;
+    return {
+      floorY: m.chairY,
+      malikPos: { x: m.chairX, y: m.chairY, z: m.chairZ, yaw: m.yaw },
+      jumaPos: { x: m.jumaChairX, y: m.chairY, z: m.jumaChairZ, yaw: Math.PI },
+      tablePos: { x: m.tableX, y: m.chairY + 0.78, z: m.tableZ },
+    };
   }
 
   /** Lazily constructs only the requested interior, disposing any previous one first. */
@@ -638,6 +693,18 @@ export class InteriorManager {
         break;
       case 'pwani_cafe':
         this.buildPwaniCafe(root, door, cx, fy, cz);
+        break;
+      case 'station_cafe':
+        this.buildStationCafe(root, door, cx, fy, cz);
+        break;
+      case 'juma_bedsitter':
+        this.buildJumaBedsitter(root, door, cx, fy, cz);
+        break;
+      case 'juma_studio':
+        this.buildJumaStudio(root, door, cx, fy, cz);
+        break;
+      case 'juma_executive_loft':
+        this.buildJumaExecutiveLoft(root, door, cx, fy, cz);
         break;
     }
 
@@ -891,6 +958,26 @@ export class InteriorManager {
     }
     if (this.fountainWater) {
       this.fountainWater.position.y = this.activeDoor.floorY + 0.56 + Math.sin(this.elapsed * 2.8) * 0.02;
+    }
+
+    if (this.malikCafeActor) {
+      const m = this.malikCafeActor;
+      m.rig.root.position.set(m.chairX, m.chairY, m.chairZ);
+      m.rig.root.rotation.y = m.yaw;
+      if (this.malikCafeSceneState.active) {
+        m.rig.update(
+          dt,
+          'seated_talk',
+          this.malikCafeSceneState.speaking ? 1 : 0.08,
+          this.malikCafeSceneState.speaking ? this.malikCafeSceneState.amp : 0,
+          0,
+          0,
+          0,
+          this.malikCafeSceneState.expression
+        );
+      } else {
+        m.rig.update(dt, 'seated_talk', 0.1, 0, 0, 0, 0, 'warm');
+      }
     }
 
     // 3. Indoor NPCs: clean furniture-free waypoint patrol & player yield
@@ -3558,5 +3645,649 @@ export class InteriorManager {
         { x: cx - 0.8, z: cz - 0.8, pauseSec: 2.8, lookYaw: -Math.PI * 0.5 },
       ],
     });
+  }
+
+  // ==================== 9. CENTRAL STATION CAFÉ & TRANSIT OFFICE ====================
+
+  private buildStationCafe(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 13.6;
+    const D = 11.0;
+    const H = 4.1;
+
+    const tileTex = createTiledFloorTexture(this.maxAniso, '#d4c3aa', '#c6b397', '#9c886c', 4, 5, 4);
+    this.track(tileTex);
+    this.box(root, W, 0.2, D, this.mat({ map: tileTex, roughness: 0.48 }), cx, fy - 0.1, cz);
+
+    const creamWall = this.mat({ color: 0xf3ece0, roughness: 0.8 });
+    const coffeeWall = this.mat({ color: 0x3b2a20, roughness: 0.75 });
+    const teakMat = this.mat({ color: 0x6d3f1e, roughness: 0.5 });
+    const brassMat = this.mat({ color: 0xd9a441, roughness: 0.28, metalness: 0.82 });
+    const metalMat = this.mat({ color: 0x26292e, roughness: 0.35, metalness: 0.72 });
+    const cushionMat = this.mat({ color: 0x92400e, roughness: 0.76 });
+
+    // South, North, West walls + glazed East station window wall
+    this.box(root, W, H, 0.24, creamWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, coffeeWall, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, creamWall, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xefe7da, roughness: 0.78 }), cx, fy + H + 0.09, cz);
+
+    // East wall window looking out toward Central Grand Station skyline
+    const skyTex = createSkylineVistaTexture(this.maxAniso, 'city');
+    this.track(skyTex);
+    this.box(
+      root,
+      0.12,
+      H + 0.4,
+      D + 1.2,
+      this.mat({ map: skyTex, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.55 }),
+      cx + W * 0.5 + 1.1,
+      fy + H * 0.5,
+      cz
+    );
+    this.box(root, 0.26, 0.9, D, coffeeWall, cx + W * 0.5 + 0.06, fy + 0.45, cz);
+    this.box(root, 0.26, 0.85, D, coffeeWall, cx + W * 0.5 + 0.06, fy + H - 0.42, cz);
+    for (const pz of [-4.6, -1.5, 1.6, 4.6]) {
+      this.box(root, 0.28, H, 0.32, coffeeWall, cx + W * 0.5 + 0.06, fy + H * 0.5, cz + pz);
+    }
+
+    // Coffee & chai service counter (east-north)
+    this.box(root, 4.6, 1.04, 0.92, teakMat, cx + 2.6, fy + 0.52, cz - 3.1);
+    this.box(root, 4.76, 0.07, 1.02, this.mat({ color: 0xf7f2e8, roughness: 0.28 }), cx + 2.6, fy + 1.07, cz - 3.1);
+    this.box(root, 0.74, 0.48, 0.46, this.mat({ color: 0xd1d5db, roughness: 0.22, metalness: 0.85 }), cx + 1.5, fy + 1.34, cz - 3.15);
+    this.box(root, 1.05, 0.42, 0.54, this.mat({ color: 0xdcfce7, transparent: true, opacity: 0.42, roughness: 0.08 }), cx + 3.4, fy + 1.32, cz - 3.05);
+    const cafeSign = createSignTexture(
+      this.maxAniso,
+      '#29180e',
+      'STATION CAFÉ',
+      'HIGHLAND COFFEE · TRANSIT LOUNGE',
+      '#fef3c7',
+      '#e59a24',
+      512,
+      128
+    );
+    this.track(cafeSign);
+    this.box(root, 4.2, 0.95, 0.07, this.mat({ map: cafeSign, roughness: 0.35 }), cx + 2.6, fy + 2.75, cz - D * 0.5 + 0.08);
+    this.collisions.addBox('stncafe_counter', cx + 2.6, cz - 3.1, 4.8, 1.06, 1.2, 'prop');
+    this.interactables.push({
+      id: 'station_cafe_menu',
+      x: cx + 2.6,
+      y: fy,
+      z: cz - 1.8,
+      radius: 2.2,
+      label: 'Order Highland Coffee & Chai',
+      sublabel: 'Station Café Counter',
+      shortTag: 'Eat',
+      action: { type: 'shop', tab: 'restaurant', title: 'Central Station Café' },
+    });
+
+    // === FEATURE CONVERSATION BOOTH (west-north alcove for Malik & Juma!) ===
+    const bx = cx - 2.9;
+    const bz = cz - 0.9;
+    const rugTex = createMudclothPatternTexture(this.maxAniso, '#451a03', '#fef3c7', '#e59a24', 2, 2);
+    this.track(rugTex);
+    this.box(root, 4.0, 0.025, 3.4, this.mat({ map: rugTex, roughness: 0.92 }), bx, fy + 0.015, bz);
+    // Booth wood wall dado + warm framed skyline artwork
+    this.addWallArt(root, cx - W * 0.5 + 0.06, fy + 1.9, bz, 1.6, 1.05, Math.PI * 0.5, '#78350f', '#fef3c7', '#f59e0b');
+    // Table between Malik (north side, facing South yaw=0) and Juma (south side, facing North yaw=PI)
+    this.box(root, 1.48, 0.06, 0.92, teakMat, bx, fy + 0.76, bz);
+    this.cyl(root, 0.06, 0.08, 0.72, 8, metalMat, bx, fy + 0.38, bz);
+    this.box(root, 0.7, 0.04, 0.52, metalMat, bx, fy + 0.02, bz);
+    // Two ceramic steaming chai mugs + folded transit ledger notebook
+    const mugMat = this.mat({ color: 0xf8f3eb, roughness: 0.28 });
+    this.cyl(root, 0.055, 0.045, 0.12, 10, mugMat, bx - 0.28, fy + 0.85, bz - 0.18);
+    this.cyl(root, 0.055, 0.045, 0.12, 10, mugMat, bx + 0.25, fy + 0.85, bz + 0.20);
+    this.box(root, 0.32, 0.03, 0.24, this.mat({ color: 0x1e3a5f, roughness: 0.65 }), bx + 0.14, fy + 0.81, bz - 0.04);
+
+    const malikChairZ = bz - 0.82;
+    const jumaChairZ = bz + 0.82;
+    // Malik's chair (north of table, backrest north)
+    this.box(root, 0.56, 0.08, 0.52, cushionMat, bx, fy + 0.45, malikChairZ);
+    this.box(root, 0.56, 0.52, 0.08, teakMat, bx, fy + 0.74, malikChairZ - 0.24);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx - 0.23, fy + 0.22, malikChairZ - 0.20);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx + 0.23, fy + 0.22, malikChairZ - 0.20);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx - 0.23, fy + 0.22, malikChairZ + 0.20);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx + 0.23, fy + 0.22, malikChairZ + 0.20);
+
+    // Juma's chair (south of table, backrest south)
+    this.box(root, 0.56, 0.08, 0.52, cushionMat, bx, fy + 0.45, jumaChairZ);
+    this.box(root, 0.56, 0.52, 0.08, teakMat, bx, fy + 0.74, jumaChairZ + 0.24);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx - 0.23, fy + 0.22, jumaChairZ - 0.20);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx + 0.23, fy + 0.22, jumaChairZ - 0.20);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx - 0.23, fy + 0.22, jumaChairZ + 0.20);
+    this.box(root, 0.05, 0.44, 0.05, metalMat, bx + 0.23, fy + 0.22, jumaChairZ + 0.20);
+
+    this.collisions.addBox('stncafe_booth_tbl', bx, bz, 1.56, 1.0, 0.85, 'prop');
+    this.collisions.addBox('stncafe_malik_seat', bx, malikChairZ, 0.65, 0.65, 1.4, 'prop');
+
+    // Seated Malik actor at the booth
+    const malikRig = new CharacterRig(
+      {
+        gender: 'male',
+        skinColor: '#7a4d2f',
+        hairStyle: 'fade',
+        hairColor: '#171310',
+        topColor: '#991b1b',
+        topPattern: 'blazer',
+        accentColor: '#f59e0b',
+        pantsColor: '#1f2937',
+        shoeColor: '#111827',
+        hasWatch: true,
+      },
+      this.contactShadowTex,
+      false
+    );
+    malikRig.root.position.set(bx, fy, malikChairZ);
+    malikRig.root.rotation.set(0, 0, 0);
+    malikRig.update(0.016, 'seated_talk', 0.1, 0, 0, 0, 0, 'warm');
+    root.add(malikRig.root);
+    this.malikCafeActor = {
+      rig: malikRig,
+      chairX: bx,
+      chairY: fy,
+      chairZ: malikChairZ,
+      jumaChairX: bx,
+      jumaChairZ,
+      tableX: bx,
+      tableZ: bz,
+      yaw: 0,
+    };
+
+    this.interactables.push({
+      id: 'stncafe_malik_booth',
+      x: bx,
+      y: fy,
+      z: jumaChairZ + 0.85,
+      radius: 2.35,
+      label: 'Sit & Talk with Malik',
+      sublabel: 'Central Station Café Booth',
+      shortTag: 'Talk',
+      action: { type: 'malik_booth' },
+    });
+
+    // Additional background café seating & greenery
+    this.addDiningSet(root, cx + 3.4, fy, cz + 0.6, 'stncafe_t1', 'Station Café', teakMat, cushionMat, metalMat, true);
+    this.addDiningSet(root, cx + 3.4, fy, cz + 3.0, 'stncafe_t2', 'Station Café', teakMat, cushionMat, metalMat, true);
+    this.addPottedTree(root, cx - 5.4, fy, cz - 4.1, 1.0, 0xc77d4b, true);
+    this.addPottedTree(root, cx + 5.4, fy, cz + 4.1, 0.95, 0xc77d4b, true);
+
+    this.addPendantLamp(root, bx, fy + H, bz, 0.92, 0xd9a441, 0xffe4a8, 0.26);
+    this.addPendantLamp(root, cx + 2.6, fy + H, cz - 2.9, 0.82, 0x3b2a20, 0xffe4a8, 0.24);
+    this.addPendantLamp(root, cx + 3.4, fy + H, cz + 1.8, 0.85, 0xd9a441, 0xffe4a8, 0.24);
+    this.addLightSwitch(root, cx + 2.0, fy, cz + D * 0.5 - 0.08, 'north', 'Central Station Café');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.2, '#e59a24');
+
+    // Warm golden ambient + brass sconce glow for flattering multi-angle dialogue framing
+    this.addHemi(root, 0xfff7ea, 0x7c624a, 1.42);
+    this.addRoomLight(root, 0xffe3b5, 24, 15, bx, fy + H - 0.5, bz + 0.2);
+    this.addRoomLight(root, 0xfff0d4, 20, 14, cx + 2.2, fy + H - 0.4, cz - 1.2);
+    this.addRoomLight(root, 0xffe9c8, 15, 12, bx - 1.8, fy + 2.5, bz + 1.4);
+
+    // Subtle background café staff & regular patron
+    this.addIndoorNpc(root, {
+      id: 'stncafe_barista',
+      name: 'Grace Nyambura',
+      role: 'Barista',
+      greeting: 'Karibu Station Café! Malik saved your favorite booth by the far wall.',
+      defaultY: fy,
+      appearance: {
+        gender: 'female',
+        skinColor: '#7e4e31',
+        hairStyle: 'bun',
+        hairColor: '#14110f',
+        topColor: '#f5f0e6',
+        topPattern: 'solid',
+        accentColor: '#b45309',
+        pantsColor: '#292524',
+        shoeColor: '#452817',
+        hasApron: true,
+        apronColor: '#78350f',
+      },
+      waypoints: [
+        { x: cx + 2.2, z: cz - 4.1, pauseSec: 5.5, lookYaw: 0 },
+        { x: cx + 3.6, z: cz - 4.1, pauseSec: 4.5, lookYaw: 0 },
+      ],
+      speed: 0.75,
+    });
+    this.addIndoorNpc(root, {
+      id: 'stncafe_guest',
+      name: 'Bramwel Ochieng',
+      role: 'Rail Commuter',
+      greeting: 'Nothing beats spiced Kenyan tea before catching the express train.',
+      defaultY: fy,
+      speed: 0.85,
+      appearance: {
+        gender: 'male',
+        skinColor: '#673f25',
+        hairStyle: 'fade',
+        hairColor: '#14110f',
+        topColor: '#1e3a5f',
+        topPattern: 'buttondown',
+        accentColor: '#e59a24',
+        pantsColor: '#374151',
+        shoeColor: '#1f2937',
+        hasGlasses: true,
+      },
+      waypoints: [
+        { x: cx + 1.5, z: cz + 1.2, pauseSec: 4.8, lookYaw: Math.PI * 0.45 },
+        { x: cx + 1.5, z: cz + 3.2, pauseSec: 4.2, lookYaw: Math.PI * 0.5 },
+      ],
+    });
+  }
+
+  // ==================== 10. JUMA'S STARTER BEDSITTER (KARIOKOR QUIET BEDSITTER) ====================
+
+  private buildJumaBedsitter(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 8.8;
+    const D = 8.6;
+    const H = 3.35;
+
+    const tileTex = createTiledFloorTexture(this.maxAniso, '#d4c8b8', '#c8bba8', '#a3947e', 4, 4, 4);
+    this.track(tileTex);
+    this.box(root, W, 0.2, D, this.mat({ map: tileTex, roughness: 0.56 }), cx, fy - 0.1, cz);
+
+    const creamWall = this.mat({ color: 0xf4eee4, roughness: 0.82 });
+    const terracotta = this.mat({ color: 0xb4532a, roughness: 0.78 });
+    const woodMat = this.mat({ color: 0x704222, roughness: 0.54 });
+    const darkMetal = this.mat({ color: 0x26292f, roughness: 0.35, metalness: 0.72 });
+
+    this.box(root, W, H, 0.22, creamWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.11);
+    this.box(root, W, H, 0.22, terracotta, cx, fy + H * 0.5, cz - D * 0.5 - 0.11);
+    this.box(root, 0.22, H, D, creamWall, cx - W * 0.5 - 0.11, fy + H * 0.5, cz);
+    this.box(root, 0.22, H, D, creamWall, cx + W * 0.5 + 0.11, fy + H * 0.5, cz);
+    this.box(root, W, 0.16, D, this.mat({ color: 0xf5f2eb, roughness: 0.8 }), cx, fy + H + 0.08, cz);
+
+    // North window vista overlooking Kilimani trees
+    const skyTex = createSkylineVistaTexture(this.maxAniso, 'city');
+    this.track(skyTex);
+    this.box(
+      root,
+      3.4,
+      1.6,
+      0.06,
+      this.mat({ map: skyTex, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.45 }),
+      cx,
+      fy + 1.9,
+      cz - D * 0.5 + 0.05
+    );
+
+    // Woven Kenyan rug
+    const rugTex = createMudclothPatternTexture(this.maxAniso, '#065f46', '#fef3c7', '#f59e0b', 2, 2);
+    this.track(rugTex);
+    this.box(root, 3.2, 0.024, 2.4, this.mat({ map: rugTex, roughness: 0.92 }), cx - 0.2, fy + 0.015, cz + 0.4);
+
+    // Single bed against west-north corner (restable)
+    const bx = cx - 2.9;
+    const bz = cz - 2.3;
+    this.box(root, 2.0, 0.36, 1.35, woodMat, bx, fy + 0.18, bz);
+    this.box(root, 1.9, 0.22, 1.26, this.mat({ color: 0xf8f5ef, roughness: 0.85 }), bx, fy + 0.46, bz);
+    this.box(root, 0.95, 0.24, 1.28, this.mat({ map: rugTex, roughness: 0.85 }), bx + 0.45, fy + 0.47, bz);
+    this.box(root, 0.38, 0.14, 0.65, this.mat({ color: 0xffffff, roughness: 0.85 }), bx - 0.7, fy + 0.63, bz);
+    this.collisions.addBox('bed_starter', bx, bz, 2.1, 1.45, 0.75, 'prop');
+    this.interactables.push({
+      id: 'bedsitter_rest',
+      x: bx + 1.35,
+      y: fy,
+      z: bz,
+      radius: 1.85,
+      label: 'Rest on Starter Bed',
+      sublabel: 'Kariokor Quiet Bedsitter',
+      shortTag: 'Rest',
+      action: {
+        type: 'rest',
+        title: 'Kariokor Quiet Bedsitter',
+        detail: 'Rested cleanly in your new starter room — health & stamina restored to 100%!',
+      },
+    });
+
+    // Study desk with Juma's luggage & father's archived folder
+    this.box(root, 1.35, 0.06, 0.68, woodMat, cx + 2.7, fy + 0.74, cz - 2.8);
+    this.box(root, 0.07, 0.72, 0.62, woodMat, cx + 2.1, fy + 0.36, cz - 2.8);
+    this.box(root, 0.07, 0.72, 0.62, woodMat, cx + 3.3, fy + 0.36, cz - 2.8);
+    this.box(root, 0.38, 0.04, 0.28, this.mat({ color: 0xb45309, roughness: 0.65 }), cx + 2.65, fy + 0.79, cz - 2.8);
+    this.collisions.addBox('bed_desk', cx + 2.7, cz - 2.8, 1.45, 0.78, 0.85, 'prop');
+    this.interactables.push({
+      id: 'bedsitter_ledger',
+      x: cx + 2.6,
+      y: fy,
+      z: cz - 1.9,
+      radius: 1.7,
+      label: "Examine Father's Travel Folder",
+      sublabel: 'Study Desk',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: "Father's Transport Ledger Clippings",
+        detail:
+          'Weathered route receipts from Mji Mkuu Co-op stamped 1998 — Malik may know who still holds the full archives.',
+      },
+    });
+
+    // Kitchenette counter + kettle + wardrobe
+    this.box(root, 0.74, 0.86, 2.2, woodMat, cx + 3.85, fy + 0.43, cz + 0.4);
+    this.box(root, 0.78, 0.06, 2.25, this.mat({ color: 0xe5e7eb, roughness: 0.28 }), cx + 3.85, fy + 0.89, cz + 0.4);
+    this.cyl(root, 0.11, 0.13, 0.24, 10, darkMetal, cx + 3.8, fy + 1.04, cz + 0.1);
+    this.collisions.addBox('bed_kitch', cx + 3.85, cz + 0.4, 0.86, 2.3, 1.0, 'prop');
+
+    this.box(root, 0.72, 2.15, 1.35, woodMat, cx - 3.9, fy + 1.08, cz + 0.8);
+    this.collisions.addBox('bed_ward', cx - 3.9, cz + 0.8, 0.8, 1.45, 2.2, 'prop');
+    this.interactables.push({
+      id: 'bedsitter_wardrobe',
+      x: cx - 3.0,
+      y: fy,
+      z: cz + 0.8,
+      radius: 1.75,
+      label: 'Change Outfit',
+      sublabel: 'Starter Wardrobe',
+      shortTag: 'Shop',
+      action: { type: 'shop', tab: 'wardrobe', title: 'Juma’s Wardrobe' },
+    });
+
+    // Sittable woven wooden stool near center rug
+    this.cyl(root, 0.26, 0.24, 0.46, 12, woodMat, cx + 0.8, fy + 0.23, cz + 0.4);
+    this.interactables.push({
+      id: 'bedsitter_stool',
+      x: cx + 0.8,
+      y: fy,
+      z: cz + 0.4,
+      radius: 1.45,
+      label: 'Sit & Unwind',
+      sublabel: 'Kariokor Bedsitter',
+      shortTag: 'Sit',
+      action: {
+        type: 'sit',
+        x: cx + 0.8,
+        y: fy,
+        z: cz + 0.4,
+        yaw: -Math.PI * 0.5,
+        standX: cx + 0.1,
+        standZ: cz + 0.4,
+        label: 'Woven Stool',
+      },
+    });
+
+    this.addPottedTree(root, cx - 3.6, fy, cz + 3.3, 0.8, 0xc77d4b, true);
+    this.addPendantLamp(root, cx, fy + H, cz - 0.3, 0.65, 0xd97706, 0xffe6ba, 0.24);
+    this.addLightSwitch(root, cx + 1.5, fy, cz + D * 0.5 - 0.08, 'north', 'Kariokor Bedsitter');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.0, '#34d399');
+
+    this.addHemi(root, 0xfff8ed, 0x8c775c, 1.38);
+    this.addRoomLight(root, 0xffebc6, 20, 12, cx, fy + H - 0.35, cz - 0.2);
+  }
+
+  // ==================== 11. KILIMANI COURTYARD STUDIO ====================
+
+  private buildJumaStudio(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 12.0;
+    const D = 10.4;
+    const H = 3.5;
+
+    const oakTex = createWoodFloorTexture(this.maxAniso, ['#b5895e', '#a97d52', '#bf9468', '#9c7147'], 4, 4);
+    this.track(oakTex);
+    this.box(root, W, 0.2, D, this.mat({ map: oakTex, roughness: 0.56 }), cx, fy - 0.1, cz);
+
+    const plasterWall = this.mat({ color: 0xf2ede4, roughness: 0.8 });
+    const tealAccent = this.mat({ color: 0x0f5f58, roughness: 0.72 });
+    const walnutMat = this.mat({ color: 0x62391b, roughness: 0.48 });
+    const darkMetal = this.mat({ color: 0x1f242c, roughness: 0.32, metalness: 0.72 });
+
+    this.box(root, W, H, 0.22, plasterWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.11);
+    this.box(root, W, H, 0.22, tealAccent, cx, fy + H * 0.5, cz - D * 0.5 - 0.11);
+    this.box(root, 0.22, H, D, plasterWall, cx - W * 0.5 - 0.11, fy + H * 0.5, cz);
+    this.box(root, 0.22, H, D, plasterWall, cx + W * 0.5 + 0.11, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xf6f3ed, roughness: 0.78 }), cx, fy + H + 0.09, cz);
+
+    // Courtyard skyline window
+    const skyTex = createSkylineVistaTexture(this.maxAniso, 'city');
+    this.track(skyTex);
+    this.box(
+      root,
+      5.4,
+      2.1,
+      0.06,
+      this.mat({ map: skyTex, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.5 }),
+      cx,
+      fy + 1.85,
+      cz - D * 0.5 + 0.05
+    );
+
+    // Decorative timber slat screen between sleep zone & lounge
+    for (let sx = -1.1; sx <= -0.1; sx += 0.25) {
+      this.box(root, 0.08, H - 0.2, 0.16, walnutMat, cx + sx, fy + (H - 0.2) * 0.5, cz - 1.6);
+    }
+    this.collisions.addBox('studio_screen', cx - 0.6, cz - 1.6, 1.2, 0.24, H, 'prop');
+
+    // Bed zone (west-north)
+    const rugTex = createMudclothPatternTexture(this.maxAniso, '#0f4c5c', '#f0f9ff', '#38bdf8', 2, 2);
+    this.track(rugTex);
+    const bx = cx - 3.9;
+    const bz = cz - 2.6;
+    this.box(root, 2.15, 0.38, 1.82, walnutMat, bx, fy + 0.19, bz);
+    this.box(root, 2.05, 0.24, 1.72, this.mat({ color: 0xfaf7f0, roughness: 0.85 }), bx, fy + 0.48, bz);
+    this.box(root, 0.85, 0.26, 1.74, this.mat({ color: 0x0284c7, roughness: 0.8 }), bx + 0.52, fy + 0.49, bz);
+    this.box(root, 0.4, 0.14, 0.65, this.mat({ color: 0xffffff, roughness: 0.85 }), bx - 0.72, fy + 0.66, bz - 0.42);
+    this.box(root, 0.4, 0.14, 0.65, this.mat({ color: 0xffffff, roughness: 0.85 }), bx - 0.72, fy + 0.66, bz + 0.42);
+    this.collisions.addBox('studio_bed', bx, bz, 2.25, 1.9, 0.8, 'prop');
+    this.interactables.push({
+      id: 'studio_rest',
+      x: bx + 1.5,
+      y: fy,
+      z: bz,
+      radius: 1.9,
+      label: 'Rest on Studio Bed',
+      sublabel: 'Kilimani Courtyard Studio',
+      shortTag: 'Rest',
+      action: {
+        type: 'rest',
+        title: 'Kilimani Courtyard Studio',
+        detail: 'Quiet evening breeze through the courtyard — health & stamina restored to 100%!',
+      },
+    });
+
+    // Lounge sofa + coffee table (west-south)
+    this.box(root, 3.8, 0.025, 2.8, this.mat({ map: rugTex, roughness: 0.92 }), cx - 3.2, fy + 0.015, cz + 2.1);
+    this.addSofa(root, cx - 3.3, fy, cz + 3.4, 2.5, Math.PI, 0x334155, rugTex, 'studio_sofa', 'Studio Sofa', 'Kilimani Studio');
+    this.box(root, 1.2, 0.06, 0.68, walnutMat, cx - 3.3, fy + 0.42, cz + 1.9);
+    this.collisions.addBox('studio_coffee', cx - 3.3, cz + 1.9, 1.28, 0.76, 0.5, 'prop');
+
+    // Study desk with father's notes & lamp (east-north)
+    this.box(root, 1.8, 0.07, 0.78, walnutMat, cx + 3.6, fy + 0.76, cz - 3.8);
+    this.box(root, 0.08, 0.74, 0.7, walnutMat, cx + 2.8, fy + 0.37, cz - 3.8);
+    this.box(root, 0.08, 0.74, 0.7, walnutMat, cx + 4.4, fy + 0.37, cz - 3.8);
+    this.box(root, 0.44, 0.04, 0.32, this.mat({ color: 0xb45309, roughness: 0.62 }), cx + 3.5, fy + 0.81, cz - 3.8);
+    this.collisions.addBox('studio_desk', cx + 3.6, cz - 3.8, 1.9, 0.86, 0.9, 'prop');
+    this.interactables.push({
+      id: 'studio_ledger',
+      x: cx + 3.6,
+      y: fy,
+      z: cz - 2.9,
+      radius: 1.8,
+      label: "Inspect Father's Records Desk",
+      sublabel: 'Kilimani Studio',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: "Father's Business Notes",
+        detail:
+          'Handwritten notes cross-referencing Mji Mkuu Co-op routes and Westgate zoning files.',
+      },
+    });
+
+    // Kitchenette + granite breakfast bar (east-south)
+    this.box(root, 0.78, 0.88, 3.2, this.mat({ color: 0xf4f2ee, roughness: 0.35 }), cx + 5.4, fy + 0.44, cz + 1.4);
+    this.box(root, 0.84, 0.07, 3.28, darkMetal, cx + 5.4, fy + 0.91, cz + 1.4);
+    this.collisions.addBox('studio_kitch', cx + 5.4, cz + 1.4, 0.92, 3.35, 1.1, 'prop');
+
+    // Wardrobe (west center wall)
+    this.box(root, 0.65, 2.25, 1.8, walnutMat, cx - 5.45, fy + 1.12, cz + 0.3);
+    this.collisions.addBox('studio_wardrobe', cx - 5.45, cz + 0.3, 0.74, 1.9, 2.3, 'prop');
+    this.interactables.push({
+      id: 'studio_wardrobe_open',
+      x: cx - 4.4,
+      y: fy,
+      z: cz + 0.3,
+      radius: 1.8,
+      label: 'Open Wardrobe',
+      sublabel: 'Kilimani Studio',
+      shortTag: 'Shop',
+      action: { type: 'shop', tab: 'wardrobe', title: 'Juma’s Studio Wardrobe' },
+    });
+
+    this.addPottedTree(root, cx + 5.0, fy, cz - 4.2, 0.95, 0xded6c8, true);
+    this.addPendantLamp(root, cx - 3.2, fy + H, cz + 2.0, 0.72, 0x1e293b, 0xffe6ba, 0.24);
+    this.addPendantLamp(root, cx + 3.4, fy + H, cz - 1.2, 0.72, 0xd9a441, 0xffe6ba, 0.22);
+    this.addLightSwitch(root, cx + 1.6, fy, cz + D * 0.5 - 0.08, 'north', 'Kilimani Courtyard Studio');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.2, '#38bdf8');
+
+    this.addHemi(root, 0xfff8ef, 0x927c62, 1.38);
+    this.addRoomLight(root, 0xffe8c6, 22, 14, cx - 2.4, fy + H - 0.4, cz + 0.6);
+    this.addRoomLight(root, 0xfff3dc, 18, 13, cx + 3.0, fy + H - 0.4, cz - 0.8);
+  }
+
+  // ==================== 12. ACACIA EXECUTIVE LOFT ====================
+
+  private buildJumaExecutiveLoft(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 15.6;
+    const D = 12.4;
+    const H = 3.9;
+
+    const marbleTex = createTiledFloorTexture(this.maxAniso, '#d9d2c5', '#ccc3b4', '#9e9585', 4, 6, 5, true);
+    this.track(marbleTex);
+    this.box(root, W, 0.2, D, this.mat({ map: marbleTex, roughness: 0.28, metalness: 0.08 }), cx, fy - 0.1, cz);
+
+    const wallCream = this.mat({ color: 0xf4f0e8, roughness: 0.72 });
+    const walnutMat = this.mat({ color: 0x5c3418, roughness: 0.45 });
+    const goldMat = this.mat({ color: 0xe0aa43, roughness: 0.24, metalness: 0.84 });
+    const darkMetal = this.mat({ color: 0x1c2026, roughness: 0.3, metalness: 0.75 });
+
+    this.box(root, W, H, 0.24, wallCream, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, 0.24, H, D, wallCream, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, wallCream, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xf6f3ed, roughness: 0.76 }), cx, fy + H + 0.09, cz);
+
+    // Panoramic north city vista
+    const skyTex = createSkylineVistaTexture(this.maxAniso, 'city');
+    this.track(skyTex);
+    this.box(
+      root,
+      W + 2,
+      H + 1,
+      0.12,
+      this.mat({ map: skyTex, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.6 }),
+      cx,
+      fy + H * 0.5,
+      cz - D * 0.5 - 0.8
+    );
+    this.box(root, W, 0.72, 0.22, wallCream, cx, fy + 0.36, cz - D * 0.5 + 0.04);
+    for (let mx = -6.0; mx <= 6.0; mx += 3.0) {
+      this.box(root, 0.14, H, 0.18, darkMetal, cx + mx, fy + H * 0.5, cz - D * 0.5 + 0.04);
+    }
+
+    // Executive lounge (west-south)
+    const rugTex = createMudclothPatternTexture(this.maxAniso, '#292524', '#fef3c7', '#f59e0b', 2, 2);
+    this.track(rugTex);
+    this.box(root, 4.8, 0.025, 3.4, this.mat({ map: rugTex, roughness: 0.92 }), cx - 3.8, fy + 0.015, cz + 2.0);
+    this.addSofa(root, cx - 3.9, fy, cz + 3.6, 3.2, Math.PI, 0x3b2b22, rugTex, 'loft_sofa', 'Executive Sofa', 'Acacia Loft');
+    this.box(root, 1.6, 0.07, 0.82, walnutMat, cx - 3.9, fy + 0.42, cz + 1.9);
+    this.collisions.addBox('loft_coffee', cx - 3.9, cz + 1.9, 1.68, 0.9, 0.5, 'prop');
+
+    // Kitchen & espresso island (east-south)
+    this.box(root, 0.82, 0.92, 4.0, walnutMat, cx + 7.2, fy + 0.46, cz + 2.2);
+    this.box(root, 0.92, 0.07, 4.08, darkMetal, cx + 7.2, fy + 0.95, cz + 2.2);
+    this.box(root, 0.94, 0.92, 2.6, walnutMat, cx + 4.4, fy + 0.46, cz + 2.2);
+    this.box(root, 1.06, 0.07, 2.74, goldMat, cx + 4.4, fy + 0.95, cz + 2.2);
+    this.collisions.addBox('loft_kitch', cx + 7.2, cz + 2.2, 0.95, 4.1, 1.1, 'prop');
+    this.collisions.addBox('loft_island', cx + 4.4, cz + 2.2, 1.15, 2.75, 1.1, 'prop');
+
+    // Master bed (west-north)
+    const bx = cx - 4.8;
+    const bz = cz - 3.4;
+    this.box(root, 2.4, 0.44, 2.1, walnutMat, bx, fy + 0.22, bz);
+    this.box(root, 2.28, 0.26, 2.0, this.mat({ color: 0xfbf9f4, roughness: 0.85 }), bx, fy + 0.52, bz);
+    this.box(root, 0.9, 0.28, 2.02, this.mat({ color: 0xd97706, roughness: 0.8 }), bx + 0.58, fy + 0.53, bz);
+    this.collisions.addBox('loft_bed', bx, bz, 2.5, 2.2, 0.9, 'prop');
+    this.interactables.push({
+      id: 'loft_rest',
+      x: bx + 1.65,
+      y: fy,
+      z: bz,
+      radius: 1.9,
+      label: 'Rest in Executive Suite',
+      sublabel: 'Acacia Executive Loft',
+      shortTag: 'Rest',
+      action: {
+        type: 'rest',
+        title: 'Acacia Executive Loft',
+        detail: 'Rested above Kilimani — health & stamina restored to 100%!',
+      },
+    });
+
+    // Executive desk & wardrobe (east-north)
+    this.box(root, 2.2, 0.08, 0.92, walnutMat, cx + 4.4, fy + 0.78, cz - 4.0);
+    this.box(root, 0.1, 0.76, 0.8, darkMetal, cx + 3.4, fy + 0.38, cz - 4.0);
+    this.box(root, 0.1, 0.76, 0.8, darkMetal, cx + 5.4, fy + 0.38, cz - 4.0);
+    this.collisions.addBox('loft_desk', cx + 4.4, cz - 4.0, 2.3, 1.0, 0.9, 'prop');
+    this.interactables.push({
+      id: 'loft_ledger',
+      x: cx + 4.4,
+      y: fy,
+      z: cz - 3.0,
+      radius: 1.85,
+      label: "Review Executive Archive",
+      sublabel: 'Acacia Executive Loft',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: "Juma's Case Table",
+        detail: 'Organized space for every ledger, permit, and contact you uncover across Mji Mkuu.',
+      },
+    });
+
+    this.box(root, 0.7, 2.4, 2.2, walnutMat, cx - 7.25, fy + 1.2, cz - 0.2);
+    this.collisions.addBox('loft_wardrobe', cx - 7.25, cz - 0.2, 0.8, 2.3, 2.4, 'prop');
+    this.interactables.push({
+      id: 'loft_wardrobe_open',
+      x: cx - 6.1,
+      y: fy,
+      z: cz - 0.2,
+      radius: 1.85,
+      label: 'Open Walk-In Wardrobe',
+      sublabel: 'Acacia Executive Loft',
+      shortTag: 'Shop',
+      action: { type: 'shop', tab: 'wardrobe', title: 'Executive Wardrobe' },
+    });
+
+    this.addPottedTree(root, cx + 6.8, fy, cz - 4.8, 1.1, 0x26292f, true);
+    this.addPendantLamp(root, cx - 3.9, fy + H, cz + 1.9, 0.85, 0xd9a441, 0xffe6ba, 0.28);
+    this.addPendantLamp(root, cx + 4.4, fy + H, cz + 2.2, 0.85, 0xd9a441, 0xffe6ba, 0.26);
+    this.addLightSwitch(root, cx + 1.9, fy, cz + D * 0.5 - 0.08, 'north', 'Acacia Executive Loft');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.4, '#f59e0b');
+
+    this.addHemi(root, 0xfff8ef, 0x8f7e68, 1.4);
+    this.addRoomLight(root, 0xffe9c6, 26, 16, cx - 2.8, fy + H - 0.4, cz + 0.4);
+    this.addRoomLight(root, 0xfff3de, 22, 15, cx + 3.6, fy + H - 0.4, cz - 0.6);
   }
 }

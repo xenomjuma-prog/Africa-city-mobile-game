@@ -161,7 +161,16 @@ class VoiceServiceImpl {
   async speak(
     npcId: string,
     text: string,
-    allowNetwork: boolean
+    allowNetwork: boolean,
+    npcMeta?: {
+      name: string;
+      archetype: string;
+      occupation: string;
+      districtName: string;
+      personality: string;
+      voiceName: string;
+      speechStyle: string;
+    }
   ): Promise<VoicePlaybackResult> {
     const clean = text.trim().slice(0, 400);
     if (!clean) return { played: false, source: 'offline-cadence' };
@@ -205,7 +214,7 @@ class VoiceServiceImpl {
       const res = await fetch('/api/npc/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ npcId, text: clean }),
+        body: JSON.stringify({ npcId, text: clean, npcMeta }),
       });
       if (seq !== this.requestSeq) return { played: false, source: 'offline-cadence' };
       const data = (await res.json().catch(() => ({}))) as {

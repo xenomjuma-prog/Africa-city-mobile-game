@@ -6,9 +6,11 @@ import {
   Check,
   Clock,
   CloudRain,
+  Coffee,
   Compass,
   Film,
   Flag,
+  Home,
   Lock,
   LogOut,
   MapPin,
@@ -31,6 +33,7 @@ import {
   VEHICLE_SHOP_CATALOG,
   getOutfitById,
 } from '../../game/economy/EconomyCatalog';
+import { getHousingById } from '../../game/economy/HousingCatalog';
 import {
   ANR_PROFILES,
   getAnrSettingsForProfile,
@@ -625,6 +628,8 @@ interface PauseMenuProps {
   onSelectMission: (missionId: string) => void;
   onReplayIntro: () => void;
   onReplayFinale: () => void;
+  onOpenHousing?: () => void;
+  onReplayMalikScene?: () => void;
   onBuyOutfit: (outfitId: string) => { ok: boolean; message: string };
   onBuyVehicle: (type: VehicleType) => { ok: boolean; message: string };
   onBuyFood: (foodId: string) => { ok: boolean; message: string };
@@ -650,6 +655,8 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   onSelectMission,
   onReplayIntro,
   onReplayFinale,
+  onOpenHousing,
+  onReplayMalikScene,
   onBuyOutfit,
   onBuyVehicle,
   onBuyFood,
@@ -793,6 +800,9 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   <p className="text-xs text-white/60 mt-0.5">
                     Outfit: {equippedOutfit.name} · XP {hud.xp} · Ch. {hud.story.currentChapter}: {currentChapterInfo.title}
                   </p>
+                  <p className="text-xs text-white/65 mt-0.5">
+                    Home: {getHousingById(hud.housing?.rentedHomeId ?? null)?.name ?? 'No home rented yet'}
+                  </p>
                   <div className="mt-2 h-2 w-full overflow-hidden rounded bg-white/10">
                     <div
                       className="h-full bg-[#e59a24]"
@@ -911,6 +921,20 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
 
                   <PWAInstallButton variant="subtle" />
 
+                  {onOpenHousing && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenHousing();
+                      }}
+                      className="flex h-10 items-center justify-center gap-2 rounded-lg border border-[#e59a24]/45 bg-[#e59a24]/10 text-xs font-semibold text-[#f3b444] hover:border-[#e59a24] cursor-pointer"
+                    >
+                      <Home className="h-4 w-4" />
+                      <span>Open Housing Board</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={onReplayIntro}
@@ -992,6 +1016,19 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {onReplayMalikScene && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onReplayMalikScene();
+                      }}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e59a24]/45 bg-[#e59a24]/10 px-3 text-xs font-semibold text-[#f3b444] hover:border-[#e59a24] cursor-pointer whitespace-nowrap"
+                    >
+                      <Coffee className="h-3.5 w-3.5" />
+                      <span>Replay Malik Café Scene</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onReplayIntro}

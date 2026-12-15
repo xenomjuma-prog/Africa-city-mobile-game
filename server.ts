@@ -314,6 +314,54 @@ const NPC_PROFILES: Record<string, NpcServerProfile> = {
     voiceName: 'Puck',
     voiceStyle: 'Gentle, warm, wise Swahili coastal elder with calm storytelling cadence',
   },
+  malik: {
+    name: 'Malik',
+    occupation: 'Transport Entrepreneur at Central Grand Station',
+    personality: 'Energetic, ambitious, loyal to drivers and street commuters, protective friend of Juma.',
+    background: 'Built an expanding matatu and regional transit network around Central Grand Station and works closely with Juma while standing up against corporate buyouts.',
+    voiceName: 'Puck',
+    voiceStyle: 'Warm, energetic, charismatic young East African transit founder, conversational brotherly tone',
+  },
+  nadia: {
+    name: 'Nadia',
+    occupation: 'Business Strategist in Westgate',
+    personality: 'Sharp, analytical, sophisticated strategist who sees through municipal shell games.',
+    background: 'Advises Juma on property leases, logistics contracts, and historical records while balancing Westgate corporate pressures.',
+    voiceName: 'Zephyr',
+    voiceStyle: 'Articulate, poised, confident young East African strategist',
+  },
+  victor: {
+    name: 'Victor Mbele',
+    occupation: 'Chairman of Mbele Developments',
+    personality: 'Commanding, impatient with sentimentality, architectural visionary.',
+    background: 'Develops steel-and-glass towers across Westlands and Upper Hill and seeks control over prime transport and market corridors.',
+    voiceName: 'Charon',
+    voiceStyle: 'Commanding, polished, authoritative East African property executive',
+  },
+  kito: {
+    name: 'Kito',
+    occupation: 'Childhood Friend in Kilimani',
+    personality: 'Warm, street-smart, loyal to old memories and realistic about city rent.',
+    background: 'Grew up with Juma in the highlands before moving to Kilimani Heights, helping locals with errands and deliveries.',
+    voiceName: 'Puck',
+    voiceStyle: 'Upbeat, friendly young Kenyan street ally',
+  },
+  mama_zawadi: {
+    name: 'Mama Zawadi',
+    occupation: 'Soko Market Community Elder',
+    personality: 'Wise, maternal, fearless advocate for vendors and ordinary families.',
+    background: 'Chairs the Soko Market and Duka Row Vendors Association and knew Juma’s father when they defended local leases together.',
+    voiceName: 'Kore',
+    voiceStyle: 'Warm, wise, dignified East African elder woman',
+  },
+  juma: {
+    name: 'Juma',
+    occupation: 'Protagonist returning to Mji Mkuu',
+    personality: 'Thoughtful, resilient, determined young Kenyan building a new life and uncovering his father’s business records.',
+    background: 'Returned to Mji Mkuu after years away, securing his first modest home and reconnecting with childhood friend Malik.',
+    voiceName: 'Fenrir',
+    voiceStyle: 'Grounded, earnest, reflective young East African man',
+  },
 };
 
 // Simple in-memory TTS cache & in-flight deduplication to conserve latency and API quota
@@ -321,7 +369,43 @@ const ttsCache = new Map<string, string>();
 const ttsInFlight = new Map<string, Promise<string>>();
 const MAX_TTS_CACHE = 80;
 
-const VALID_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+const VALID_VOICES = new Set<'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr'>([
+  'Puck',
+  'Charon',
+  'Kore',
+  'Fenrir',
+  'Zephyr',
+]);
+
+function resolveServerNpcProfile(npcId: string, rawMeta: unknown): NpcServerProfile | null {
+  if (NPC_PROFILES[npcId]) return NPC_PROFILES[npcId];
+  if (!npcId.startsWith('amb_') || !rawMeta || typeof rawMeta !== 'object') return null;
+
+  const meta = rawMeta as Record<string, unknown>;
+  const cleanStr = (v: unknown, fallback: string, maxLen: number) =>
+    typeof v === 'string' && v.trim()
+      ? v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen)
+      : fallback;
+
+  const voiceRaw = cleanStr(meta.voiceName, 'Puck', 16);
+  const voiceName = VALID_VOICES.has(voiceRaw as NpcServerProfile['voiceName'])
+    ? (voiceRaw as NpcServerProfile['voiceName'])
+    : 'Puck';
+  const name = cleanStr(meta.name, 'Mji Mkuu Citizen', 40);
+  const occupation = cleanStr(meta.occupation, 'Local Resident', 48);
+  const districtName = cleanStr(meta.districtName, 'Mji Mkuu', 48);
+  const personality = cleanStr(meta.personality, 'Friendly, observant local resident', 140);
+  const speechStyle = cleanStr(meta.speechStyle, 'Natural conversational East African tone', 120);
+
+  return {
+    name,
+    occupation: `${occupation} (${districtName})`,
+    personality,
+    background: `Everyday citizen working and living in ${districtName}, Mji Mkuu.`,
+    voiceName,
+    voiceStyle: speechStyle,
+  };
+}
 
 async function startServer() {
   const app = express();
@@ -342,8 +426,9 @@ async function startServer() {
 
   app.post('/api/npc/chat', async (req, res) => {
     try {
-      const { npcId, message, history, context } = req.body ?? {};
-      if (typeof npcId !== 'string' || !NPC_PROFILES[npcId]) {
+      const { npcId, message, history, context, npcMeta } = req.body ?? {};
+      const profile = typeof npcId === 'string' ? resolveServerNpcProfile(npcId, npcMeta) : null;
+      if (!profile) {
         return res.status(400).json({ error: 'Unknown NPC profile requested.' });
       }
       if (typeof message !== 'string' || message.trim().length === 0 || message.length > 500) {
@@ -363,7 +448,6 @@ async function startServer() {
           ? v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen)
           : fallback;
 
-      const profile = NPC_PROFILES[npcId];
       const timeLabel = cleanCtx(context?.timeOfDay, 'Daytime', 24);
       const weatherLabel = cleanCtx(context?.weather, 'Clear', 24);
       const missionLabel = cleanCtx(context?.activeObjective, 'Exploring Mji Mkuu', 96);
@@ -374,21 +458,18 @@ async function startServer() {
           ? Math.max(0, Math.min(100_000_000, Math.round(rawCurrency)))
           : 2500;
       const languageHint = cleanCtx(context?.language, 'auto', 16);
-      const storySummary = cleanCtx(context?.storySummary, '', 420);
+      const storySummary = cleanCtx(context?.storySummary, '', 620);
+      const memorySummary = cleanCtx(context?.memorySummary, '', 260);
 
       const systemInstruction = [
-        `You are ${profile.name}, a ${profile.occupation} inside the fictional modern African city of Mji Mkuu (inspired by Nairobi & coastal Kenya) in the open-world story game AFRICA CITY.`,
+        `You are ${profile.name}, a ${profile.occupation} inside the fictional modern African metropolis of Mji Mkuu (inspired by Nairobi & coastal Kenya) in the open-world story game AFRICA CITY: The Mji Mkuu Chronicles.`,
         `Personality: ${profile.personality}`,
         `Background: ${profile.background}`,
-        `City knowledge (all 6 connected playable districts):`,
-        `- Central Business District (CBD): Uhuru Plaza & Mji Mkuu Tower (David), Brian's Duka (clothing & enterable interior), Amina's Kitchen (restaurant & interior), Central Taxi Rank (Kevin), Soko Open-Air Market (Wanjiku), Safari Petrol Station.`,
-        `- Kilimani Residential: Jacaranda-lined southern apartments (Kilimani Heights).`,
-        `- Westgate Commercial (West Highway): Kibo Holdings Tower (Hassan, enterable marble lobby), Westgate Galleria Mall, Savanna Grand Hotel, Benga Night Terrace, Civic Annex (Inspector Grace).`,
-        `- Enterprise Industrial (East Highway): Enterprise Freight Co-op (Zuri), Container Yard, Auto Garage (free tune-up/first aid), Highland Rail Siding, Warehouse Seven.`,
-        `- Karen-Ridge Suburbs (North Highway): Jacaranda Ridge Press (Neema, Juma's sister), Botanical Park, Highland Overlook.`,
-        `- Pwani Coastal Strip (South Highway): Oceanfront Promenade, Pwani Spice Café (Omar, enterable interior), Coral Beach, animated Indian Ocean, Old Dhow Pier (Baraka).`,
-        `Current live game context: Time is ${timeLabel}, weather is ${weatherLabel}. You are talking to ${playerName} (wallet: KSh ${playerCurrency}). Current objective: "${missionLabel}".`,
-        storySummary ? `Established story canon & relationship state (NEVER contradict these facts): ${storySummary}` : '',
+        `City knowledge (all 10 connected playable districts): CBD (Uhuru Plaza, Central Grand Station & Station Café, Brian's Duka, Amina's Kitchen, Soko Market), Kilimani Residential (Kilimani Heights, starter bedsitter & studio rentals), Westgate Commercial (Kibo Holdings, Galleria Mall, Civic Annex), Enterprise Industrial (Enterprise Freight Co-op, Auto Garage, Warehouse Seven), Karen-Ridge Suburbs (Jacaranda Press, Highland Overlook), Pwani Coastal Strip (Spice Café, Coral Beach, Old Dhow Pier), Westlands District, Upper Hill Financial District (Prism Diagrid Plaza), Eastlands Quarter, and University North.`,
+        `Current live game context: Time is ${timeLabel}, weather is ${weatherLabel}. Speaking with ${playerName} (wallet: KSh ${playerCurrency}). Current objective: "${missionLabel}".`,
+        storySummary ? `Established live world & canon state: ${storySummary}` : '',
+        memorySummary ? `Memory of past talks with ${playerName}: ${memorySummary}` : '',
+        `Anti-spoiler rule: ONLY reference events Juma has already reached or is doing right now. NEVER spoil future missions, unvisited Season 1 twists, or story endings.`,
         `Language rule: Naturally support English, Kiswahili, and authentic Kenyan Sheng. Match whichever language ${playerName} writes in (preference hint: ${languageHint}).`,
         `Response rules: Stay strictly in character as a real city local. Keep responses concise and natural for spoken game dialogue (1 to 3 short sentences, under 45 words). No markdown formatting, no asterisks, no stage directions, no emoji.`,
       ].filter(Boolean).join('\n');
@@ -455,8 +536,9 @@ async function startServer() {
 
   app.post('/api/npc/tts', async (req, res) => {
     try {
-      const { npcId, text } = req.body ?? {};
-      if (typeof npcId !== 'string' || !NPC_PROFILES[npcId]) {
+      const { npcId, text, npcMeta } = req.body ?? {};
+      const profile = typeof npcId === 'string' ? resolveServerNpcProfile(npcId, npcMeta) : null;
+      if (!profile) {
         return res.status(400).json({ error: 'Unknown NPC voice profile.' });
       }
       if (typeof text !== 'string' || text.trim().length === 0 || text.length > 420) {
@@ -489,7 +571,6 @@ async function startServer() {
         });
       }
 
-      const profile = NPC_PROFILES[npcId];
       const voiceName = VALID_VOICES.has(profile.voiceName) ? profile.voiceName : 'Puck';
 
       let pending = ttsInFlight.get(cacheKey);

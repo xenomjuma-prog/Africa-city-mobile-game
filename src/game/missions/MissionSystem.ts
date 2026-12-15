@@ -32,14 +32,32 @@ export function createInitialMissions(): MissionDef[] {
       districtId: 'cbd',
       introCutsceneId: 'chron_s1_open',
       summary:
-        'Juma returns to Mji Mkuu and meets transport entrepreneur Malik at Central Grand Station to discuss expanding independent transport routes.',
+        'Juma returns to Mji Mkuu, secures affordable starter accommodation, and meets transport entrepreneur Malik inside Central Station Café.',
       rewardCash: 2200,
       rewardXp: 320,
       objectives: [
         {
+          id: 'chron_01_rent_home',
+          label: 'Find & rent affordable accommodation',
+          description: 'Review available rooms and choose a starter home within your KSh 2,500 budget.',
+          type: 'inspect',
+          targetPos: { x: 52, z: 104 },
+          radius: 0,
+          completed: false,
+        },
+        {
+          id: 'chron_01_visit_home',
+          label: 'Step inside your new home',
+          description: 'Walk to your rented apartment door in Kilimani and step inside to drop your bags.',
+          type: 'reach',
+          targetPos: { x: -32, z: 85.8 },
+          radius: 0,
+          completed: false,
+        },
+        {
           id: 'chron_01_meet_malik',
           label: 'Meet Malik at Central Grand Station',
-          description: 'Walk to the Central Grand Station concourse south of CBD and talk with Malik.',
+          description: 'Walk to the Central Grand Station concourse and speak with Malik.',
           type: 'talk',
           targetNpcId: 'malik',
           targetPos: { x: 58, z: 110 },
@@ -47,12 +65,12 @@ export function createInitialMissions(): MissionDef[] {
           completed: false,
         },
         {
-          id: 'chron_01_inspect_hub',
-          label: 'Inspect the Kenyatta Ave Matatu Stage',
-          description: 'Visit the central matatu stage to observe commuter operations.',
+          id: 'chron_01_station_cafe',
+          label: 'Sit down with Malik inside Central Station Café',
+          description: 'Join Malik at his booth inside Central Station Café to catch up and ask about your father.',
           type: 'inspect',
-          targetPos: { x: 10, z: -14 },
-          radius: 7,
+          targetPos: { x: 47.4, z: 112.0 },
+          radius: 0,
           completed: false,
         },
       ],
@@ -1706,6 +1724,45 @@ export class MissionSystem {
     }
   }
 
+  notifyHousingAction(
+    event: 'rented' | 'entered_home',
+    rentedDoorPos: { x: number; z: number } | undefined,
+    onObjectiveDone: (obj: MissionObjective) => void,
+    onMissionDone: (mission: MissionDef) => void,
+    decisions?: StoryState['decisions']
+  ): void {
+    const s1 = this.missions.find((m) => m.id === 'chron_s1_01');
+    if (s1 && rentedDoorPos) {
+      const visitObj = s1.objectives.find((o) => o.id === 'chron_01_visit_home');
+      if (visitObj) {
+        visitObj.targetPos = { x: rentedDoorPos.x, z: rentedDoorPos.z };
+      }
+    }
+    const obj = this.getActiveObjective();
+    if (!obj) return;
+    if (event === 'rented' && obj.id === 'chron_01_rent_home') {
+      this.completeObjective(obj, onObjectiveDone, onMissionDone, decisions);
+    } else if (event === 'entered_home' && obj.id === 'chron_01_visit_home') {
+      this.completeObjective(obj, onObjectiveDone, onMissionDone, decisions);
+    }
+  }
+
+  notifyMalikCafeCompleted(
+    onObjectiveDone: (obj: MissionObjective) => void,
+    onMissionDone: (mission: MissionDef) => void,
+    decisions?: StoryState['decisions']
+  ): void {
+    const m1 = this.missions.find((m) => m.id === 'chron_s1_01');
+    if (!m1) return;
+    const meetObj = m1.objectives.find((o) => o.id === 'chron_01_meet_malik');
+    if (meetObj) meetObj.completed = true;
+    const cafeObj = m1.objectives.find((o) => o.id === 'chron_01_station_cafe');
+    if (cafeObj && !cafeObj.completed) {
+      this.activeMissionId = 'chron_s1_01';
+      this.completeObjective(cafeObj, onObjectiveDone, onMissionDone, decisions);
+    }
+  }
+
   update(
     dt: number,
     playerPos: THREE.Vector3,
@@ -1784,9 +1841,13 @@ export class MissionSystem {
     pillarMat.color.setHex(hex);
 
     const dist = Math.hypot(playerPos.x - tx, playerPos.z - tz);
-    if ((obj.type === 'reach' || obj.type === 'explore' || obj.type === 'inspect') && dist <= obj.radius) {
+    if (
+      obj.radius > 0 &&
+      (obj.type === 'reach' || obj.type === 'explore' || obj.type === 'inspect') &&
+      dist <= obj.radius
+    ) {
       this.completeObjective(obj, onObjectiveDone, onMissionDone, options?.decisions);
-    } else if (obj.type === 'decision' && dist <= obj.radius) {
+    } else if (obj.radius > 0 && obj.type === 'decision' && dist <= obj.radius) {
       options?.onDecisionTrigger?.(obj);
     }
     return dist;

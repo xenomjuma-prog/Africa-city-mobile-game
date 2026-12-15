@@ -9,12 +9,19 @@ import {
   X,
 } from 'lucide-react';
 import {
-  getLatestNpcDecisionReaction,
-  getNpcById,
-  matchOfflineReply,
-} from '../../game/npc/NpcCatalog';
+  buildLiveEnvironmentSummary,
+  buildNpcMemorySummary,
+  generateIntelligentOfflineReply,
+  resolveNpcForDialogue,
+} from '../../game/npc/NpcIntelligence';
 import { getRelationshipTier } from '../../game/story/StoryCatalog';
-import type { DialogueMessage, GameSettings, HudSnapshot, StoryState } from '../../game/types';
+import type {
+  DialogueMessage,
+  GameSettings,
+  HudSnapshot,
+  NpcMemoryEntry,
+  StoryState,
+} from '../../game/types';
 import { GeminiService } from '../../services/GeminiService';
 import { SaveService } from '../../services/SaveService';
 import { VoiceService, type VoicePlaybackResult } from '../../services/VoiceService';
@@ -34,9 +41,11 @@ interface DialogueOverlayProps {
   hud: HudSnapshot;
   story: StoryState;
   storySummary: string;
+  npcMemory?: NpcMemoryEntry | null;
   settings: GameSettings;
   isOnline: boolean;
   aiConfigured: boolean;
+  onRecordInteraction?: (npcId: string, summaryFact?: string, topic?: string) => void;
   onEnd: () => void;
   onOpenShop: (tab: 'wardrobe' | 'restaurant' | 'vehicles') => void;
   onToggleOfflineDialogue: (offline: boolean) => void;
@@ -47,14 +56,16 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
   hud,
   story,
   storySummary,
+  npcMemory = null,
   settings,
   isOnline,
   aiConfigured,
+  onRecordInteraction,
   onEnd,
   onOpenShop,
   onToggleOfflineDialogue,
 }) => {
-  const npc = getNpcById(npcId);
+  const npc = resolveNpcForDialogue(npcId, hud, story, npcMemory);
   const [messages, setMessages] = useState<DialogueMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -68,11 +79,25 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const voiceMutedRef = useRef(voiceMuted);
-  voiceMutedRef.current = voiceMuted;
   const onEndRef = useRef(onEnd);
   onEndRef.current = onEnd;
+  const onRecordRef = useRef(onRecordInteraction);
+  onRecordRef.current = onRecordInteraction;
+
+  const settingsMuted = settings.masterVolume <= 0.01 || settings.voiceVolume <= 0.01;
+  const effectivelyMuted = voiceMuted || settingsMuted;
+  voiceMutedRef.current = effectivelyMuted;
 
   const canUseGemini = isOnline && aiConfigured && !settings.offlineDialogueOnly;
+
+  useEffect(() => {
+    VoiceService.setVolume(
+      effectivelyMuted ? 0 : Math.max(0, Math.min(1, settings.masterVolume * settings.voiceVolume))
+    );
+    if (effectivelyMuted) {
+      VoiceService.stop();
+    }
+  }, [effectivelyMuted, settings.masterVolume, settings.voiceVolume]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -108,8 +133,11 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         setMessages(saved);
         const lastNpc = [...saved].reverse().find((m) => m.role === 'npc');
         if (lastNpc && !voiceMutedRef.current) {
-          void VoiceService.speak(npc.id, lastNpc.text, false); // Play cached WAV or lip-sync cadence without extra API call on reopen
+          void VoiceService.speak(npc.id, lastNpc.text, false, npc.meta);
+        } else if (lastNpc) {
+          VoiceService.startOfflineCadence(lastNpc.text);
         }
+        onRecordRef.current?.(npc.id);
       } else {
         const greetMsg: DialogueMessage = {
           id: `greet_${Date.now()}`,
@@ -120,12 +148,16 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         };
         setMessages([greetMsg]);
         void SaveService.saveDialogueHistory(npc.id, [greetMsg]);
+        onRecordRef.current?.(npc.id, npc.greeting, 'greeting');
         if (!voiceMutedRef.current) {
-          void VoiceService.speak(npc.id, npc.greeting, canUseGemini).then((r) => {
+          void VoiceService.speak(npc.id, npc.greeting, canUseGemini, npc.meta).then((r) => {
             if (cancelled || voiceMutedRef.current) return;
             setVoiceNote(formatVoiceStatus(r));
             setVoiceQuotaNotice(r.code === 'QUOTA_EXHAUSTED' ? r.error || null : null);
           });
+        } else {
+          VoiceService.startOfflineCadence(npc.greeting);
+          setVoiceNote('Subtitles only');
         }
       }
     });
@@ -146,12 +178,21 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
   if (!npc) return null;
 
   const latestNpcMsg = [...messages].reverse().find((m) => m.role === 'npc');
+  const liveStoryContext = [
+    storySummary,
+    buildLiveEnvironmentSummary({ npcId: npc.id, hud, story, memory: npcMemory }),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 650);
+  const memorySummary = buildNpcMemorySummary(npcMemory);
 
   const appendAndSpeakNpc = async (
     currentHistory: DialogueMessage[],
     replyText: string,
     source: 'gemini' | 'offline',
-    allowNetworkVoice: boolean
+    allowNetworkVoice: boolean,
+    topicText?: string
   ) => {
     const npcMsg: DialogueMessage = {
       id: `npc_${Date.now()}`,
@@ -162,14 +203,18 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     };
     const next = [...currentHistory, npcMsg];
     void SaveService.saveDialogueHistory(npc.id, next);
+    onRecordRef.current?.(npc.id, replyText, topicText);
     if (!mountedRef.current) return;
     setMessages(next);
 
     if (!voiceMutedRef.current) {
-      const res = await VoiceService.speak(npc.id, replyText, allowNetworkVoice);
+      const res = await VoiceService.speak(npc.id, replyText, allowNetworkVoice, npc.meta);
       if (!mountedRef.current || voiceMutedRef.current) return;
       setVoiceNote(formatVoiceStatus(res));
       setVoiceQuotaNotice(res.code === 'QUOTA_EXHAUSTED' ? res.error || null : null);
+    } else {
+      VoiceService.startOfflineCadence(replyText);
+      setVoiceNote('Subtitles only');
     }
   };
 
@@ -191,29 +236,42 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     setMessages(withPlayer);
     void SaveService.saveDialogueHistory(npc.id, withPlayer);
 
-    // Explicitly in offline mode -> use predefined local trilingual response
+    // Explicitly in offline mode -> use intelligent contextual local response
     if (!canUseGemini || forceOfflineReply) {
-      const reply = forceOfflineReply || matchOfflineReply(npc, trimmed, story);
-      await appendAndSpeakNpc(withPlayer, reply, 'offline', false);
+      const reply =
+        forceOfflineReply ||
+        generateIntelligentOfflineReply(npc, trimmed, {
+          hud,
+          story,
+          memory: npcMemory,
+        });
+      await appendAndSpeakNpc(withPlayer, reply, 'offline', false, trimmed);
       return;
     }
 
     // Online live Gemini AI dialogue through secure /api/npc/chat backend
     setLoading(true);
-    const res = await GeminiService.sendNpcMessage(npc.id, trimmed, messages, {
-      timeOfDay: hud.timePeriod,
-      weather: hud.weather,
-      activeObjective: hud.activeObjective?.label || 'Exploring Mji Mkuu',
-      playerName: 'Juma',
-      currency: hud.currency,
-      language: settings.language,
-      storySummary,
-    });
+    const res = await GeminiService.sendNpcMessage(
+      npc.id,
+      trimmed,
+      messages,
+      {
+        timeOfDay: hud.timePeriod,
+        weather: hud.weather,
+        activeObjective: hud.activeObjective?.label || 'Exploring Mji Mkuu',
+        playerName: 'Juma',
+        currency: hud.currency,
+        language: settings.language,
+        storySummary: liveStoryContext,
+        memorySummary,
+      },
+      npc.meta
+    );
     if (!mountedRef.current) return;
     setLoading(false);
 
     if (res.ok) {
-      await appendAndSpeakNpc(withPlayer, res.reply, 'gemini', true);
+      await appendAndSpeakNpc(withPlayer, res.reply, 'gemini', true, trimmed);
     } else {
       // Never silently spoof Gemini output: surface honest error + let player choose local fallback
       setApiError(res.error);
@@ -223,10 +281,15 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
 
   const handleUseOfflineFallback = () => {
     if (!pendingOfflineText) return;
-    const reply = matchOfflineReply(npc, pendingOfflineText, story);
+    const topic = pendingOfflineText;
+    const reply = generateIntelligentOfflineReply(npc, topic, {
+      hud,
+      story,
+      memory: npcMemory,
+    });
     setApiError(null);
     setPendingOfflineText(null);
-    void appendAndSpeakNpc(messages, reply, 'offline', false);
+    void appendAndSpeakNpc(messages, reply, 'offline', false, topic);
   };
 
   const handleReplayVoice = () => {
@@ -235,8 +298,13 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
       VoiceService.stop();
       return;
     }
+    if (effectivelyMuted) {
+      VoiceService.startOfflineCadence(latestNpcMsg.text);
+      setVoiceNote('Subtitles only');
+      return;
+    }
     setVoiceNote(null);
-    void VoiceService.speak(npc.id, latestNpcMsg.text, canUseGemini).then((r) => {
+    void VoiceService.speak(npc.id, latestNpcMsg.text, canUseGemini, npc.meta).then((r) => {
       if (!mountedRef.current || voiceMutedRef.current) return;
       setVoiceNote(formatVoiceStatus(r));
       setVoiceQuotaNotice(r.code === 'QUOTA_EXHAUSTED' ? r.error || null : null);
@@ -252,53 +320,60 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
       ? 'Vehicle Garage'
       : null;
 
+  const relScore = story.relationships[npc.id as keyof typeof story.relationships] ?? 0;
+  const relTier = getRelationshipTier(relScore);
+  const meetCount = npcMemory?.interactionCount ?? 0;
+
   return (
     <div className="pointer-events-none safe-inset-pad fixed inset-0 z-30 flex flex-col justify-between sm:p-5">
-      {/* Top bar: subtle speaker info + Close button keeping central 3D NPC face 100% clear */}
+      {/* Top bar: speaker metadata + memory badge + close button keeping central 3D NPC face clear */}
       <div className="flex items-start justify-between gap-3">
         <div className="pointer-events-auto game-surface rounded-lg px-3.5 py-2 max-w-md">
-          {(() => {
-            const relScore = story.relationships[npc.id] ?? 0;
-            const relTier = getRelationshipTier(relScore);
-            const reaction = getLatestNpcDecisionReaction(npc, story);
-            return (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span
+              className="font-display text-xl font-bold tracking-wide leading-none"
+              style={{ color: npc.accentColor }}
+            >
+              {npc.name}
+            </span>
+            <span className="text-white/30" aria-hidden="true">·</span>
+            <span className="text-xs text-white/85">{npc.occupation}</span>
+            {!npc.isAmbient && (
               <>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span
-                    className="font-display text-xl font-bold tracking-wide leading-none"
-                    style={{ color: npc.accentColor }}
-                  >
-                    {npc.name}
+                <span className="text-white/30" aria-hidden="true">·</span>
+                <span className="text-xs font-medium" style={{ color: relTier.color }}>
+                  {relTier.label}{' '}
+                  <span className="font-mono-num text-[11px] opacity-85">
+                    ({relScore >= 0 ? `+${relScore}` : relScore})
                   </span>
-                  <span className="text-white/30" aria-hidden="true">·</span>
-                  <span className="text-xs text-white/85">{npc.occupation}</span>
-                  <span className="text-white/30" aria-hidden="true">·</span>
-                  <span className="text-xs font-medium" style={{ color: relTier.color }}>
-                    {relTier.label}{' '}
-                    <span className="font-mono-num text-[11px] opacity-85">
-                      ({relScore >= 0 ? `+${relScore}` : relScore})
-                    </span>
-                  </span>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-white/60">
-                  <span>{npc.locationLabel}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{canUseGemini ? 'Live AI Dialogue' : 'Offline Local Dialogue'}</span>
-                  {voiceNote && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="max-w-[180px] truncate">{voiceNote}</span>
-                    </>
-                  )}
-                </div>
-                {reaction && (
-                  <p className="mt-1.5 border-t border-white/10 pt-1 text-[11px] italic text-amber-200/85 line-clamp-2">
-                    “{reaction}”
-                  </p>
-                )}
+                </span>
               </>
-            );
-          })()}
+            )}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-white/60">
+            <span>{npc.archetypeLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>{npc.locationLabel}</span>
+            {meetCount > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-emerald-300/85">Met {meetCount}×</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{canUseGemini ? 'Live AI Dialogue' : 'Offline Local Dialogue'}</span>
+            {voiceNote && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="max-w-[180px] truncate">{voiceNote}</span>
+              </>
+            )}
+          </div>
+          {npc.decisionReaction && (
+            <p className="mt-1.5 border-t border-white/10 pt-1 text-[11px] italic text-amber-200/85 line-clamp-2">
+              “{npc.decisionReaction}”
+            </p>
+          )}
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
@@ -328,10 +403,14 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
               setVoiceMuted(next);
               if (next) VoiceService.stop();
             }}
-            aria-label={voiceMuted ? 'Unmute NPC voice' : 'Mute NPC voice'}
+            aria-label={effectivelyMuted ? 'Unmute NPC voice' : 'Mute NPC voice'}
             className="game-surface flex h-10 w-10 items-center justify-center rounded-lg text-white/90 hover:border-white/35 cursor-pointer"
           >
-            {voiceMuted ? <VolumeX className="h-4 w-4 text-white/50" /> : <Volume2 className="h-4 w-4 text-[#f3b444]" />}
+            {effectivelyMuted ? (
+              <VolumeX className="h-4 w-4 text-white/50" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-[#f3b444]" />
+            )}
           </button>
           <button
             type="button"
@@ -441,7 +520,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
           </div>
         )}
 
-        {canUseGemini && !voiceMuted && voiceQuotaNotice && !apiError && (
+        {canUseGemini && !effectivelyMuted && voiceQuotaNotice && !apiError && (
           <div className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-300/90">
             <VolumeX className="h-3.5 w-3.5 shrink-0" />
             <span>{voiceQuotaNotice}</span>
@@ -471,7 +550,16 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
               type="button"
               disabled={loading}
               onClick={() =>
-                void handleSend(qp.playerText, canUseGemini ? undefined : qp.reply)
+                void handleSend(
+                  qp.playerText,
+                  canUseGemini
+                    ? undefined
+                    : generateIntelligentOfflineReply(npc, qp.playerText, {
+                        hud,
+                        story,
+                        memory: npcMemory,
+                      })
+                )
               }
               className="shrink-0 rounded-lg border border-white/15 bg-white/6 px-2.5 py-1 sm:py-1.5 text-xs text-white/90 hover:border-[#e59a24]/70 hover:bg-[#e59a24]/15 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
             >

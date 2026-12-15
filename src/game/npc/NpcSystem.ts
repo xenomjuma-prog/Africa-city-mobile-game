@@ -67,6 +67,7 @@ export class NpcSystem {
   public readonly npcs: ActiveNpc[] = [];
   public readonly crowd: CrowdPopulationSystem;
   private readonly storyNpcPosBuf: StoryNpcObstacle[] = [];
+  private readonly ambientPosScratch = new THREE.Vector3();
   private activeDialogueNpcId: string | null = null;
   private cinematicSpeakerId: string | null = null;
   private lipSyncAmplitude = 0;
@@ -164,6 +165,12 @@ export class NpcSystem {
 
   setDialogueNpc(npcId: string | null): void {
     this.activeDialogueNpcId = npcId;
+    if (npcId && npcId.startsWith('amb_')) {
+      const idx = Number(npcId.slice(4));
+      this.crowd.setTalkingAgent(Number.isInteger(idx) ? idx : -1);
+    } else {
+      this.crowd.setTalkingAgent(-1);
+    }
     if (!npcId) this.lipSyncAmplitude = 0;
   }
 
@@ -173,7 +180,14 @@ export class NpcSystem {
 
   getNpcPosition(npcId: string): THREE.Vector3 | null {
     const found = this.npcs.find((n) => n.profile.id === npcId);
-    return found ? found.position : null;
+    if (found) return found.position;
+    if (npcId.startsWith('amb_')) {
+      const idx = Number(npcId.slice(4));
+      if (Number.isInteger(idx)) {
+        return this.crowd.getAgentPosition(idx, this.ambientPosScratch);
+      }
+    }
+    return null;
   }
 
   findNearestNpc(playerPos: THREE.Vector3, maxRange = 4.6): NearbyInteraction | null {
@@ -186,14 +200,16 @@ export class NpcSystem {
         best = npc;
       }
     }
-    if (!best) return null;
-    return {
-      kind: 'npc',
-      id: best.profile.id,
-      label: `Talk to ${best.profile.name}`,
-      sublabel: best.profile.occupation,
-      distance: bestDist,
-    };
+    if (best) {
+      return {
+        kind: 'npc',
+        id: best.profile.id,
+        label: `Talk to ${best.profile.name}`,
+        sublabel: best.profile.occupation,
+        distance: bestDist,
+      };
+    }
+    return this.crowd.findNearestInteractableAgent(playerPos, Math.min(maxRange, 3.8));
   }
 
   update(

@@ -4,7 +4,9 @@ import {
   type DialogueMessage,
   type DistrictId,
   type EndingId,
+  type HousingState,
   type NpcId,
+  type NpcMemoryEntry,
   type SaveData,
   type StoryState,
 } from '../game/types';
@@ -74,6 +76,15 @@ interface StoredTtsEntry {
   ts: number;
 }
 
+export function createDefaultHousingState(): HousingState {
+  return {
+    rentedHomeId: null,
+    paidHomeIds: [],
+    inspectedHomeIds: [],
+    visitedHomeIds: [],
+  };
+}
+
 export function createDefaultSave(): SaveData {
   return {
     version: 2,
@@ -99,6 +110,8 @@ export function createDefaultSave(): SaveData {
     timeOfDayHours: 9.8,
     settings: { ...DEFAULT_SETTINGS },
     story: createDefaultStoryState(),
+    housing: createDefaultHousingState(),
+    npcMemory: {},
     transportStats: {
       trainRides: 0,
       flightsCompleted: 0,
@@ -213,6 +226,15 @@ function sanitizeStoryState(raw: unknown, legacyCompletedIds: string[]): StorySt
 
   const rewardedMissionIds = [...new Set([...strArr(s.rewardedMissionIds), ...legacyCompletedIds])];
 
+  const storyFlags: Record<string, boolean | string> = {};
+  if (s.storyFlags && typeof s.storyFlags === 'object' && !Array.isArray(s.storyFlags)) {
+    for (const [k, v] of Object.entries(s.storyFlags)) {
+      if ((typeof v === 'boolean' || typeof v === 'string') && k.trim()) {
+        storyFlags[k.trim().slice(0, 48)] = typeof v === 'string' ? v.slice(0, 64) : v;
+      }
+    }
+  }
+
   return {
     currentChapter: isFiniteNum(s.currentChapter)
       ? Math.max(1, Math.min(4, Math.round(s.currentChapter)))
@@ -226,7 +248,51 @@ function sanitizeStoryState(raw: unknown, legacyCompletedIds: string[]): StorySt
     rewardedMissionIds,
     completedEndingId,
     unlockedEndings,
+    storyFlags,
   };
+}
+
+function sanitizeHousingState(raw: unknown): HousingState {
+  const def = createDefaultHousingState();
+  if (!raw || typeof raw !== 'object') return def;
+  const h = raw as Partial<HousingState>;
+  const strArr = (val: unknown): string[] =>
+    Array.isArray(val) ? [...new Set(val.filter((x): x is string => typeof x === 'string' && x.length <= 48))] : [];
+  const paidHomeIds = strArr(h.paidHomeIds);
+  const rentedHomeId =
+    typeof h.rentedHomeId === 'string' && h.rentedHomeId.trim() ? h.rentedHomeId.trim().slice(0, 48) : null;
+  if (rentedHomeId && !paidHomeIds.includes(rentedHomeId)) {
+    paidHomeIds.push(rentedHomeId);
+  }
+  return {
+    rentedHomeId,
+    paidHomeIds,
+    inspectedHomeIds: strArr(h.inspectedHomeIds),
+    visitedHomeIds: strArr(h.visitedHomeIds),
+    rentPaidAt: isFiniteNum(h.rentPaidAt) ? h.rentPaidAt : undefined,
+  };
+}
+
+function sanitizeNpcMemory(raw: unknown): Record<string, NpcMemoryEntry> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, NpcMemoryEntry> = {};
+  const entries = Object.entries(raw as Record<string, unknown>).slice(0, 120);
+  for (const [key, val] of entries) {
+    if (!key || key.length > 48 || !val || typeof val !== 'object') continue;
+    const e = val as Partial<NpcMemoryEntry>;
+    const strArr = (v: unknown, max: number): string[] =>
+      Array.isArray(v)
+        ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length <= 120))].slice(-max)
+        : [];
+    out[key] = {
+      interactionCount: isFiniteNum(e.interactionCount) ? Math.max(0, Math.round(e.interactionCount)) : 0,
+      lastSpokenAt: isFiniteNum(e.lastSpokenAt) ? e.lastSpokenAt : 0,
+      lastDistrictId: VALID_DISTRICTS.has(e.lastDistrictId as DistrictId) ? e.lastDistrictId : undefined,
+      sharedFacts: strArr(e.sharedFacts, 8),
+      topicsAsked: strArr(e.topicsAsked, 8),
+    };
+  }
+  return out;
 }
 
 export function sanitizeSaveData(raw: unknown): SaveData | null {
@@ -306,6 +372,8 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
       : def.timeOfDayHours,
     settings: sanitizeSettings(obj.settings),
     story: sanitizeStoryState(obj.story, completedMissionIds),
+    housing: sanitizeHousingState(obj.housing),
+    npcMemory: sanitizeNpcMemory(obj.npcMemory),
     transportStats: sanitizeTransportStats(obj.transportStats),
     discoveredStreetIds: Array.isArray(obj.discoveredStreetIds)
       ? [...new Set(obj.discoveredStreetIds.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))]

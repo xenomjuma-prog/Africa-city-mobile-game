@@ -344,6 +344,74 @@ export class ThirdPersonCamera {
   }
 
   /**
+   * Frames two seated characters opposite each other indoors across a table
+   * using film-style coverage angles (two-shot, over-the-shoulder, close-ups, wide room).
+   */
+  updateIndoorDialogueShot(
+    dt: number,
+    angle:
+      | 'two_shot_booth'
+      | 'over_shoulder_malik'
+      | 'over_shoulder_juma'
+      | 'closeup_malik'
+      | 'closeup_juma'
+      | 'cafe_wide',
+    shotKey: string,
+    jumaPos: { x: number; y: number; z: number },
+    malikPos: { x: number; y: number; z: number },
+    tablePos: { x: number; y: number; z: number },
+    indoorBounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null
+  ): void {
+    const headY = jumaPos.y + 1.24;
+    if (angle === 'two_shot_booth') {
+      _desiredPos.set(tablePos.x + 2.35, headY + 0.28, tablePos.z + 0.15);
+      _desiredLook.set(tablePos.x, headY - 0.04, tablePos.z);
+    } else if (angle === 'over_shoulder_malik') {
+      // Behind Juma's right shoulder looking straight at seated Malik
+      _desiredPos.set(jumaPos.x + 0.56, headY + 0.18, jumaPos.z + 0.65);
+      _desiredLook.set(malikPos.x - 0.04, headY - 0.02, malikPos.z);
+    } else if (angle === 'over_shoulder_juma') {
+      // Behind Malik's left shoulder looking at seated Juma
+      _desiredPos.set(malikPos.x - 0.56, headY + 0.18, malikPos.z - 0.62);
+      _desiredLook.set(jumaPos.x + 0.04, headY - 0.02, jumaPos.z);
+    } else if (angle === 'closeup_malik') {
+      _desiredPos.set(malikPos.x + 0.36, headY + 0.08, malikPos.z + 1.25);
+      _desiredLook.set(malikPos.x, headY + 0.02, malikPos.z);
+    } else if (angle === 'closeup_juma') {
+      _desiredPos.set(jumaPos.x - 0.36, headY + 0.08, jumaPos.z - 1.25);
+      _desiredLook.set(jumaPos.x, headY + 0.02, jumaPos.z);
+    } else {
+      // cafe_wide: warm atmospheric corner establishing booth & barista background
+      _desiredPos.set(tablePos.x + 3.85, headY + 0.72, tablePos.z + 2.65);
+      _desiredLook.set(tablePos.x - 0.25, headY + 0.04, tablePos.z - 0.25);
+    }
+
+    if (indoorBounds) {
+      _desiredPos.x = THREE.MathUtils.clamp(_desiredPos.x, indoorBounds.minX + 0.28, indoorBounds.maxX - 0.28);
+      _desiredPos.z = THREE.MathUtils.clamp(_desiredPos.z, indoorBounds.minZ + 0.28, indoorBounds.maxZ - 0.28);
+    }
+
+    const isCut = this.lastShotId !== shotKey;
+    this.lastShotId = shotKey;
+    const targetFov = angle === 'cafe_wide' ? 50 : angle.startsWith('closeup') ? 38 : 44;
+
+    if (isCut) {
+      this.currentPos.copy(_desiredPos);
+      this.currentLook.copy(_desiredLook);
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    } else {
+      const k = 1 - Math.exp(-3.6 * dt);
+      this.currentPos.lerp(_desiredPos, k);
+      this.currentLook.lerp(_desiredLook, k);
+      this.setFov(targetFov, dt);
+    }
+
+    this.camera.position.copy(this.currentPos);
+    this.camera.lookAt(this.currentLook);
+  }
+
+  /**
    * Drives widescreen movie camera cuts (pan, skyline drift, landmark orbit, NPC close-up, two-shot).
    * Snaps crisply on shot cut boundaries when jumping across districts, then glides smoothly.
    */

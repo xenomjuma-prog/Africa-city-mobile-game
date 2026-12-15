@@ -1,9 +1,14 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { CinematicOverlay } from './components/Cinematic/CinematicOverlay';
 import { EndingCreditsOverlay } from './components/Cinematic/EndingCreditsOverlay';
+import {
+  MalikIndoorSceneOverlay,
+  type ActiveMalikSceneState,
+} from './components/Cinematic/MalikIndoorSceneOverlay';
 import { DialogueOverlay } from './components/Dialogue/DialogueOverlay';
 import { EngineDiagnosticsPanel } from './components/Diagnostics/EngineDiagnosticsPanel';
 import { GameHUD } from './components/GameHUD/GameHUD';
+import { AccommodationModal } from './components/Menus/AccommodationModal';
 import { MainMenu } from './components/Menus/MainMenu';
 import { PauseMenu, type PauseTab, type ShopSubTab } from './components/Menus/PauseMenu';
 import { GameEngine } from './game/engine/GameEngine';
@@ -64,6 +69,9 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>({ ...DEFAULT_SETTINGS });
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [cinematicState, setCinematicState] = useState<ActiveCinematicState | null>(null);
+  const [malikSceneState, setMalikSceneState] = useState<ActiveMalikSceneState | null>(null);
+  const [housingModalOpen, setHousingModalOpen] = useState(false);
+  const [housingRequired, setHousingRequired] = useState(false);
   const [titleCard, setTitleCard] = useState<MissionTitleCard | null>(null);
   const [activeEndingId, setActiveEndingId] = useState<EndingId | null>(null);
   const [interiorFading, setInteriorFading] = useState(false);
@@ -78,6 +86,10 @@ export default function App() {
   modeRef.current = mode;
   const settingsRef = useRef<GameSettings>(settings);
   settingsRef.current = settings;
+  const cinematicRef = useRef<ActiveCinematicState | null>(null);
+  cinematicRef.current = cinematicState;
+  const malikSceneRef = useRef<ActiveMalikSceneState | null>(null);
+  malikSceneRef.current = malikSceneState;
 
   const pushToast = useCallback((nextToast: GameToast) => {
     setToast(nextToast);
@@ -119,10 +131,31 @@ export default function App() {
           engineRef.current?.setMode('dialogue', npcId);
         },
         onOpenShop: (sub) => {
+          setHousingModalOpen(false);
           setShopTab(sub);
           setPauseTab('shop');
           setMode('paused');
           engineRef.current?.setMode('paused');
+        },
+        onOpenHousing: (required) => {
+          setActiveNpcId(null);
+          setMenuSettingsOpen(false);
+          setHousingRequired(required);
+          setHousingModalOpen(true);
+          setMode('paused');
+          engineRef.current?.setMode('paused');
+        },
+        onMalikSceneChange: (state) => {
+          malikSceneRef.current = state;
+          setMalikSceneState(state);
+          if (state) {
+            setHousingModalOpen(false);
+            setActiveNpcId(null);
+            setMenuSettingsOpen(false);
+            setMode('cinematic');
+          } else if (modeRef.current === 'cinematic' && !cinematicRef.current) {
+            setMode('playing');
+          }
         },
         onTogglePause: () => {
           const eng = engineRef.current;
@@ -132,6 +165,7 @@ export default function App() {
             setMode('paused');
             eng.setMode('paused');
           } else if (modeRef.current === 'paused') {
+            setHousingModalOpen(false);
             setMode('playing');
             eng.setMode('playing');
           }
@@ -139,12 +173,14 @@ export default function App() {
         onToast: (t) => pushToast(t),
         onTitleCard: (card) => pushTitleCard(card),
         onCinematicChange: (state) => {
+          cinematicRef.current = state;
           setCinematicState(state);
           if (state) {
+            setHousingModalOpen(false);
             setActiveNpcId(null);
             setMenuSettingsOpen(false);
             setMode('cinematic');
-          } else if (modeRef.current === 'cinematic') {
+          } else if (modeRef.current === 'cinematic' && !malikSceneRef.current) {
             setMode('playing');
           }
         },
@@ -298,6 +334,8 @@ export default function App() {
     setSettings(fresh.settings);
     setSprintToggled(false);
     setActiveEndingId(null);
+    setHousingModalOpen(false);
+    setMalikSceneState(null);
     eng.setTouchSprint(false);
     eng.loadSaveData(fresh);
     setMenuSettingsOpen(false);
@@ -324,6 +362,8 @@ export default function App() {
     setSettings(fresh.settings);
     setSprintToggled(false);
     setActiveEndingId(null);
+    setHousingModalOpen(false);
+    setMalikSceneState(null);
     eng.setTouchSprint(false);
     eng.loadSaveData(fresh);
   };
@@ -357,6 +397,8 @@ export default function App() {
     setMode('menu');
     setActiveNpcId(null);
     setCinematicState(null);
+    setMalikSceneState(null);
+    setHousingModalOpen(false);
     setActiveEndingId(null);
     engineRef.current?.setMode('menu');
   };
@@ -470,6 +512,7 @@ export default function App() {
           onSkipMatatuStage={() => engineRef.current?.skipMatatuStage()}
           onMatatuHorn={() => engineRef.current?.soundMatatuHorn()}
           onExitTransport={() => engineRef.current?.exitActiveTransport()}
+          onOpenHousing={() => engineRef.current?.openHousingFinder()}
           onOpenPause={handleOpenPause}
         />
       )}
@@ -493,6 +536,18 @@ export default function App() {
         />
       )}
 
+      {/* Central Station Café Sit-Down Conversation with Malik */}
+      {mode === 'cinematic' && malikSceneState && (
+        <MalikIndoorSceneOverlay
+          state={malikSceneState}
+          muted={settings.masterVolume <= 0.01 || settings.voiceVolume <= 0.01}
+          onTogglePause={() => engineRef.current?.toggleMalikScenePause()}
+          onNextBeat={() => engineRef.current?.advanceMalikSceneBeat()}
+          onChooseOption={(opt) => engineRef.current?.chooseMalikSceneOption(opt)}
+          onSkip={() => engineRef.current?.skipMalikScene()}
+        />
+      )}
+
       {/* Story Ending Recap & Scrolling Credits Overlay */}
       {mode === 'credits' && activeEndingId && hud && (
         <EndingCreditsOverlay
@@ -512,9 +567,13 @@ export default function App() {
           hud={hud}
           story={hud.story}
           storySummary={engineRef.current.getStorySummaryForNpc(activeNpcId)}
+          npcMemory={engineRef.current.getNpcMemoryEntry(activeNpcId)}
           settings={settings}
           isOnline={isOnline}
           aiConfigured={aiConfigured}
+          onRecordInteraction={(id, fact, topic) =>
+            engineRef.current?.recordNpcInteraction(id, fact, topic)
+          }
           onEnd={() => {
             setActiveNpcId(null);
             setMode('playing');
@@ -533,8 +592,30 @@ export default function App() {
         />
       )}
 
+      {/* Juma's First Home Property Finder Modal */}
+      {housingModalOpen && hud && engineRef.current && (
+        <AccommodationModal
+          currency={hud.currency}
+          housing={hud.housing}
+          isMissionRequired={housingRequired}
+          onInspectProperty={(id: string) => engineRef.current?.inspectHousingProperty(id)}
+          onRentProperty={(id: string) => engineRef.current!.rentHousingProperty(id)}
+          onEnterRentedHome={(id: string) => {
+            setHousingModalOpen(false);
+            setMode('playing');
+            engineRef.current?.setMode('playing');
+            engineRef.current?.goToAndEnterRentedHome(id);
+          }}
+          onClose={() => {
+            setHousingModalOpen(false);
+            setMode('playing');
+            engineRef.current?.setMode('playing');
+          }}
+        />
+      )}
+
       {/* Pause / Story / Missions / Shops / Map / Settings Overlay */}
-      {(mode === 'paused' || menuSettingsOpen) && hud && engineRef.current && (
+      {(mode === 'paused' || menuSettingsOpen) && !housingModalOpen && hud && engineRef.current && (
         <PauseMenu
           initialTab={menuSettingsOpen ? 'settings' : pauseTab}
           initialShopTab={shopTab}
@@ -554,6 +635,8 @@ export default function App() {
           onSelectMission={(id) => engineRef.current?.selectMission(id)}
           onReplayIntro={handleReplayIntroFromPause}
           onReplayFinale={handleReplayFinale}
+          onOpenHousing={() => engineRef.current?.openHousingFinder()}
+          onReplayMalikScene={() => engineRef.current?.startMalikCafeScene(true)}
           onBuyOutfit={(id) => engineRef.current!.buyOrEquipOutfit(id)}
           onBuyVehicle={(type) => engineRef.current!.buyOrSummonVehicle(type)}
           onBuyFood={(id) => engineRef.current!.buyFood(id)}

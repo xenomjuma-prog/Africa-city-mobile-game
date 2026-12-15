@@ -6,6 +6,7 @@ import {
   Clock,
   CloudRain,
   DoorOpen,
+  Home,
   MapPin,
   Menu,
   Moon,
@@ -50,6 +51,7 @@ function formatServicePrompt(service: NearbyInteraction): string {
   if (service.kind === 'exit_interior') return service.label.startsWith('Exit') ? service.label : `Exit ${service.label}`;
   if (
     service.kind === 'interior_prop' ||
+    service.kind === 'housing' ||
     service.kind === 'garage' ||
     service.kind === 'train_station' ||
     service.kind === 'matatu_ride' ||
@@ -104,6 +106,7 @@ interface GameHUDProps {
   onSkipMatatuStage: () => void;
   onMatatuHorn: () => void;
   onExitTransport: () => void;
+  onOpenHousing: () => void;
   onOpenPause: (tab?: PauseTab) => void;
 }
 
@@ -136,6 +139,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSkipMatatuStage,
   onMatatuHorn,
   onExitTransport,
+  onOpenHousing,
   onOpenPause,
 }) => {
   const [hideRotateHint, setHideRotateHint] = useState(false);
@@ -238,6 +242,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span>Exit to Street</span>
               </button>
             )}
+
+            {hud.activeObjective?.id === 'chron_01_rent_home' && (
+              <button
+                type="button"
+                onClick={onOpenHousing}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-[#e59a24]/60 px-2.5 py-1 text-[11px] font-semibold text-[#f3b444] hover:border-[#e59a24] cursor-pointer"
+              >
+                <Home className="h-3.5 w-3.5" />
+                <span>Open Housing Board</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -321,6 +336,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             >
               <DoorOpen className="h-3.5 w-3.5" />
               <span>Exit Building</span>
+            </button>
+          )}
+
+          {/* Mobile Housing Board button during Mission 01 home search */}
+          {hud.activeObjective?.id === 'chron_01_rent_home' && (
+            <button
+              type="button"
+              onClick={onOpenHousing}
+              className="pointer-events-auto sm:hidden game-surface flex items-center gap-1.5 rounded-md border-[#e59a24]/70 px-2.5 py-1.5 text-[11px] font-semibold text-[#f3b444] cursor-pointer"
+            >
+              <Home className="h-3.5 w-3.5" />
+              <span>Housing Board</span>
             </button>
           )}
 

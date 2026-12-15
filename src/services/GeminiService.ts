@@ -1,3 +1,4 @@
+import type { NpcIntelligenceMeta } from '../game/npc/NpcIntelligence';
 import type { DialogueMessage, LanguagePreference, TimePeriod, WeatherMode } from '../game/types';
 
 export interface NpcChatContext {
@@ -8,6 +9,7 @@ export interface NpcChatContext {
   currency: number;
   language: LanguagePreference;
   storySummary?: string;
+  memorySummary?: string;
 }
 
 export interface NpcChatResult {
@@ -41,7 +43,8 @@ export const GeminiService = {
     npcId: string,
     message: string,
     history: DialogueMessage[],
-    context: NpcChatContext
+    context: NpcChatContext,
+    npcMeta?: NpcIntelligenceMeta
   ): Promise<NpcChatResult | NpcChatError> {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return { ok: false, error: 'Device is offline. Connect to use live Gemini AI dialogue.', code: 'OFFLINE' };
@@ -55,6 +58,7 @@ export const GeminiService = {
           message,
           history: history.slice(-8).map((m) => ({ role: m.role, text: m.text })),
           context,
+          npcMeta,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {

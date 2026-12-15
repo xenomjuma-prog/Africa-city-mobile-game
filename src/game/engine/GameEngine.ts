@@ -7,6 +7,12 @@ import {
   VEHICLE_SHOP_CATALOG,
   getOutfitById,
 } from '../economy/EconomyCatalog';
+import {
+  HOUSING_CATALOG,
+  attemptRentProperty,
+  getHousingById,
+  getHousingByInteriorId,
+} from '../economy/HousingCatalog';
 import { DayNightSystem, createEquatorialEnvironmentTexture } from '../environment/DayNightSystem';
 import { MissionSystem, getObjectiveDisplayLabel } from '../missions/MissionSystem';
 import type { VehicleObstacle } from '../npc/CrowdPopulationSystem';
@@ -23,6 +29,17 @@ import {
   createDefaultStoryState,
   getRelationshipTier,
 } from '../story/StoryCatalog';
+import {
+  MALIK_SCENE_STAGE_A,
+  MALIK_SCENE_STAGE_B,
+  MALIK_SCENE_STAGE_D,
+  MALIK_STAGE_C_CHOICE,
+  buildMalikStageCResponse,
+  type MalikChoiceOption,
+  type MalikSceneBeat,
+  type MalikSceneStage,
+} from '../story/MalikIndoorScene';
+import type { ActiveMalikSceneState } from '../../components/Cinematic/MalikIndoorSceneOverlay';
 import { TrafficSystem } from '../traffic/TrafficSystem';
 import { buildAirportFacilities, type AirportBuildResult } from '../transport/AirportBuilder';
 import { AviationSystem, type AviationInput } from '../transport/AviationSystem';
@@ -40,6 +57,8 @@ import {
   type GameSettings,
   type GameToast,
   type GraphicsQuality,
+  type HousingPropertyDef,
+  type HousingState,
   type HudSnapshot,
   type InputState,
   type InteriorDoorInfo,
@@ -49,6 +68,7 @@ import {
   type MissionTitleCard,
   type NearbyInteraction,
   type NpcId,
+  type NpcMemoryEntry,
   type SaveData,
   type StoryState,
   type VehicleType,
@@ -74,7 +94,7 @@ import { FixedStepLoop } from './FixedStepLoop';
 import { ANR_PROFILES, AnrController } from './AnrController';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
 import { VoiceService } from '../../services/VoiceService';
-import { createDefaultSave } from '../../services/SaveService';
+import { createDefaultHousingState, createDefaultSave } from '../../services/SaveService';
 
 function detectSoftwareGl(): boolean {
   try {
@@ -94,6 +114,8 @@ export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onStartDialogue: (npcId: string) => void;
   onOpenShop: (tab: 'wardrobe' | 'restaurant' | 'vehicles') => void;
+  onOpenHousing?: (required: boolean) => void;
+  onMalikSceneChange?: (state: ActiveMalikSceneState | null) => void;
   onTogglePause: () => void;
   onToast: (toast: GameToast) => void;
   onAutoSave: (data: SaveData) => void;
@@ -117,6 +139,7 @@ function cloneStory(story: StoryState): StoryState {
     rewardedMissionIds: [...story.rewardedMissionIds],
     completedEndingId: story.completedEndingId,
     unlockedEndings: [...story.unlockedEndings],
+    storyFlags: story.storyFlags ? { ...story.storyFlags } : {},
   };
 }
 
@@ -184,11 +207,26 @@ export class GameEngine {
 
   // Milestone 8: Story, Cinematic & Enterable Interior state
   private story: StoryState = createDefaultStoryState();
+  private housing: HousingState = createDefaultHousingState();
+  private npcMemory: Record<string, NpcMemoryEntry> = {};
   private activeCinematic: ActiveCinematicState | null = null;
+  private activeMalikScene: {
+    stage: MalikSceneStage;
+    beats: MalikSceneBeat[];
+    beatIndex: number;
+    pauseRemaining: number;
+    beatElapsed: number;
+    paused: boolean;
+    awaitingChoice: boolean;
+    isReplay: boolean;
+    voiceTriggered: boolean;
+  } | null = null;
+  private malikVoicePlaying = false;
   private pendingEndingId: EndingId | null = null;
   private activeInterior: InteriorDoorInfo | null = null;
   private pendingEnterDoorId: InteriorDoorInfo['id'] | null = null;
   private transitionTimerId: number | null = null;
+  private housingPromptTimerId: number | null = null;
   private streamedDistricts: DistrictId[] = ['cbd', 'residential'];
   private lastDistrictId: DistrictId = 'cbd';
   private discoveredStreetIds: Set<string> = new Set();
@@ -527,6 +565,29 @@ export class GameEngine {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.isTypingInInput(e.target)) return;
     const code = e.code;
+
+    // Indoor Malik scene keyboard shortcuts
+    if (this.activeMalikScene) {
+      if (this.activeMalikScene.awaitingChoice) {
+        const opts = MALIK_STAGE_C_CHOICE.options;
+        if (code === 'Digit1' && opts[0]) {
+          e.preventDefault();
+          this.chooseMalikSceneOption(opts[0]);
+        } else if (code === 'Digit2' && opts[1]) {
+          e.preventDefault();
+          this.chooseMalikSceneOption(opts[1]);
+        }
+        return;
+      }
+      if (code === 'Space' || code === 'Enter') {
+        e.preventDefault();
+        this.advanceMalikSceneBeat();
+      } else if (code === 'Escape') {
+        e.preventDefault();
+        this.skipMalikScene();
+      }
+      return;
+    }
 
     // Cinematic keyboard shortcuts
     if (this.mode === 'cinematic' && this.activeCinematic) {
@@ -1020,6 +1081,10 @@ export class GameEngine {
       .slice(0, 410);
   }
 
+  getNpcMemoryEntry(npcId: string): NpcMemoryEntry | null {
+    return this.npcMemory[npcId] ?? null;
+  }
+
   // --- Game Mode & State Transitions ---
   setMode(mode: GameMode, npcId: string | null = null): void {
     const prev = this.mode;
@@ -1053,6 +1118,16 @@ export class GameEngine {
       this.cameraRig.snapBehind(targetPos, targetYaw, Boolean(this.activeInterior));
     }
 
+    if (mode === 'dialogue' && npcId === 'malik') {
+      const objId = this.missions.getActiveObjective()?.id;
+      if (objId === 'chron_01_meet_malik' || objId === 'chron_01_station_cafe') {
+        this.dialogueNpcId = null;
+        this.npcs.setDialogueNpc(null);
+        this.startMalikCafeScene(false);
+        return;
+      }
+    }
+
     if (mode === 'dialogue' && npcId) {
       const np = this.npcs.getNpcPosition(npcId);
       if (np) {
@@ -1075,7 +1150,7 @@ export class GameEngine {
       return;
     }
 
-    if (mode !== 'dialogue') {
+    if (mode !== 'dialogue' && !this.activeMalikScene) {
       VoiceService.stop();
     }
 
@@ -1132,6 +1207,25 @@ export class GameEngine {
     this.postPipeline.invalidateTemporalHistory();
     this.audio.playDoorToggle();
     this.toast(`Entered ${door.name}`, door.subtitle, 'info');
+
+    const homeProp = getHousingByInteriorId(door.id);
+    if (homeProp && this.housing.paidHomeIds.includes(homeProp.id)) {
+      if (!this.housing.visitedHomeIds.includes(homeProp.id)) {
+        this.housing.visitedHomeIds.push(homeProp.id);
+      }
+      if (!this.housing.rentedHomeId) {
+        this.housing.rentedHomeId = homeProp.id;
+      }
+      this.missions.notifyHousingAction(
+        'entered_home',
+        homeProp.doorPos,
+        (obj) => this.handleObjectiveComplete(obj),
+        (m) => this.handleMissionComplete(m),
+        this.story.decisions
+      );
+      this.triggerAutoSave();
+    }
+
     this.emitHud();
   }
 
@@ -1278,6 +1372,10 @@ export class GameEngine {
       this.toast(act.title, act.detail, 'info');
       return true;
     }
+    if (act.type === 'malik_booth') {
+      this.startMalikCafeScene(false);
+      return true;
+    }
     return false;
   }
 
@@ -1308,6 +1406,15 @@ export class GameEngine {
     }
 
     if (this.nearestNpcCache) {
+      const objId = this.missions.getActiveObjective()?.id;
+      if (
+        this.nearestNpcCache.id === 'malik' &&
+        (objId === 'chron_01_meet_malik' || objId === 'chron_01_station_cafe')
+      ) {
+        this.audio.playChime('ui');
+        this.startMalikCafeScene(false);
+        return;
+      }
       this.audio.playChime('ui');
       this.callbacks.onStartDialogue(this.nearestNpcCache.id);
       return;
@@ -1322,7 +1429,12 @@ export class GameEngine {
   }
 
   triggerServiceAction(service: NearbyInteraction): void {
-    if (service.kind === 'interior') {
+    if (service.kind === 'housing') {
+      this.audio.playChime('ui');
+      this.callbacks.onOpenHousing?.(
+        this.missions.getActiveObjective()?.id === 'chron_01_rent_home'
+      );
+    } else if (service.kind === 'interior') {
       this.enterInterior(service.id as InteriorDoorInfo['id']);
     } else if (service.kind === 'exit_interior') {
       this.exitInterior();
@@ -1738,7 +1850,7 @@ export class GameEngine {
       const activeObj = this.missions.getActiveObjective() || activeM.objectives[0];
       const objLabel = activeObj
         ? getObjectiveDisplayLabel(activeObj, this.story.decisions)
-        : 'Meet Malik at Central Grand Station';
+        : 'Find & rent affordable accommodation';
       this.audio.playChime('ui');
       this.callbacks.onTitleCard({
         id: `start_${activeM.id}_${Date.now()}`,
@@ -1747,8 +1859,464 @@ export class GameEngine {
         subtitle: `Objective: ${objLabel}.`,
         tone: 'start',
       });
+      if (!this.housing.rentedHomeId) {
+        if (this.housingPromptTimerId !== null) window.clearTimeout(this.housingPromptTimerId);
+        this.housingPromptTimerId = window.setTimeout(() => {
+          this.housingPromptTimerId = null;
+          if (!this.disposed && this.mode === 'playing' && !this.housing.rentedHomeId) {
+            this.callbacks.onOpenHousing?.(true);
+          }
+        }, 1250);
+      }
     }
 
+    this.triggerAutoSave();
+    this.emitHud();
+  }
+
+  // --- Housing Finder & Rental Progression ---
+  openHousingFinder(): void {
+    this.audio.playChime('ui');
+    this.callbacks.onOpenHousing?.(
+      this.missions.getActiveObjective()?.id === 'chron_01_rent_home'
+    );
+  }
+
+  inspectHousingProperty(propertyId: string): void {
+    const prop = getHousingById(propertyId);
+    if (!prop) return;
+    if (!this.housing.inspectedHomeIds.includes(prop.id)) {
+      this.housing.inspectedHomeIds.push(prop.id);
+      this.triggerAutoSave();
+      this.emitHud();
+    }
+  }
+
+  rentHousingProperty(propertyId: string): {
+    ok: boolean;
+    message: string;
+    property?: HousingPropertyDef;
+  } {
+    const res = attemptRentProperty(propertyId, this.currency, this.housing);
+    if (!res.ok || !res.property) {
+      if (res.reason === 'insufficient_funds' && res.property) {
+        const deficit = res.property.monthlyRentKsh - this.currency;
+        return {
+          ok: false,
+          message: `Unavailable right now — you need KSh ${deficit.toLocaleString()} more for ${res.property.name}.`,
+        };
+      }
+      if (res.reason === 'already_rented' && res.property) {
+        return {
+          ok: false,
+          message: `You are already settled in ${res.property.name}.`,
+          property: res.property,
+        };
+      }
+      return { ok: false, message: 'Property not available.' };
+    }
+
+    this.currency = res.currencyAfter;
+    this.housing = res.housingAfter;
+    this.story.storyFlags = {
+      ...(this.story.storyFlags || {}),
+      rentedHomeId: res.property.id,
+    };
+    this.audio.playChime('purchase');
+    const chargeText =
+      res.chargedAmount > 0
+        ? `-KSh ${res.chargedAmount.toLocaleString()} · Step inside to drop your bags`
+        : 'Moved back in · Already paid';
+    this.toast(`Home Secured: ${res.property.name}`, chargeText, 'green');
+    this.missions.notifyHousingAction(
+      'rented',
+      res.property.doorPos,
+      (obj) => this.handleObjectiveComplete(obj),
+      (m) => this.handleMissionComplete(m),
+      this.story.decisions
+    );
+    this.triggerAutoSave();
+    this.emitHud();
+    return {
+      ok: true,
+      property: res.property,
+      message:
+        res.chargedAmount > 0
+          ? `Leased ${res.property.name} for KSh ${res.chargedAmount.toLocaleString()}. Head to your door to step inside!`
+          : `Moved back into ${res.property.name}.`,
+    };
+  }
+
+  goToAndEnterRentedHome(propertyId: string): void {
+    const prop = getHousingById(propertyId);
+    if (!prop || !this.housing.paidHomeIds.includes(prop.id)) return;
+    if (this.vehicles.activeVehicle) {
+      this.vehicles.exitVehicle(this.collisions);
+      this.player.hiddenInCar = false;
+      this.player.ridingBike = false;
+      this.player.rig.root.rotation.order = 'XYZ';
+    }
+    this.enterInterior(prop.interiorId);
+  }
+
+  // --- Central Station Café Indoor Conversation with Malik ---
+  private emitMalikSceneState(): void {
+    if (!this.activeMalikScene) {
+      this.callbacks.onMalikSceneChange?.(null);
+      return;
+    }
+    const s = this.activeMalikScene;
+    this.callbacks.onMalikSceneChange?.({
+      stage: s.stage,
+      beat: s.awaitingChoice ? null : s.beats[s.beatIndex] ?? null,
+      beatIndex: s.beatIndex,
+      totalBeatsInStage: s.beats.length,
+      paused: s.paused,
+      awaitingChoice: s.awaitingChoice,
+      isReplay: s.isReplay,
+      voiceActive: this.malikVoicePlaying,
+    });
+  }
+
+  startMalikCafeScene(isReplay = false): void {
+    if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
+      this.exitActiveTransport(true);
+    }
+    if (this.vehicles.activeVehicle) {
+      this.vehicles.exitVehicle(this.collisions);
+      this.player.hiddenInCar = false;
+      this.player.ridingBike = false;
+      this.player.rig.root.rotation.order = 'XYZ';
+    }
+    if (this.activeInterior && this.activeInterior.id !== 'station_cafe') {
+      this.performExitInterior();
+    }
+    if (!this.activeInterior || this.activeInterior.id !== 'station_cafe') {
+      const cafeDoor = INTERIOR_DOORS.find((d) => d.id === 'station_cafe');
+      if (!cafeDoor) return;
+      this.performEnterInterior(cafeDoor);
+    }
+
+    const seats = this.interiors.getStationCafeSeats();
+    if (!seats) return;
+
+    this.dialogueNpcId = null;
+    this.npcs.setDialogueNpc(null);
+    this.mode = 'cinematic';
+    this.clearAllInputs();
+    this.audio.unlock();
+    this.audio.setMusicMood('warm');
+    VoiceService.setVolume(this.settings.voiceVolume * this.settings.masterVolume);
+    VoiceService.setOnSpeakingChange((speaking) => {
+      this.malikVoicePlaying = speaking;
+      this.emitMalikSceneState();
+    });
+
+    // Mark "Meet Malik" step cleanly while advancing to the indoor conversation
+    if (!isReplay && this.missions.getActiveObjective()?.id === 'chron_01_meet_malik') {
+      this.missions.notifyTalkedToNpc(
+        'malik',
+        () => {},
+        () => {},
+        this.story.decisions
+      );
+    }
+
+    this.player.teleport(seats.jumaPos.x, seats.jumaPos.z, seats.jumaPos.yaw, seats.floorY);
+    this.player.sitAt({
+      x: seats.jumaPos.x,
+      y: seats.floorY,
+      z: seats.jumaPos.z,
+      yaw: seats.jumaPos.yaw,
+      standX: seats.jumaPos.x,
+      standZ: seats.jumaPos.z + 0.95,
+      label: 'Station Café Booth',
+    });
+    this.player.rig.update(0.016, 'seated_talk', 0.08, 0, 0, 0, 0, 'warm');
+
+    const firstBeat = MALIK_SCENE_STAGE_A[0];
+    this.interiors.setMalikCafeSceneState(true, false, 0, firstBeat.expression);
+    this.cameraRig.resetCinematicShot();
+    this.cameraRig.updateIndoorDialogueShot(
+      1,
+      firstBeat.cameraAngle,
+      `malik_${firstBeat.id}`,
+      seats.jumaPos,
+      seats.malikPos,
+      seats.tablePos,
+      this.activeInterior?.insideBounds ?? null
+    );
+    this.postPipeline.invalidateTemporalHistory();
+
+    this.activeMalikScene = {
+      stage: 'stage_a',
+      beats: [...MALIK_SCENE_STAGE_A],
+      beatIndex: 0,
+      pauseRemaining: firstBeat.pauseBeforeSec,
+      beatElapsed: 0,
+      paused: false,
+      awaitingChoice: false,
+      isReplay,
+      voiceTriggered: false,
+    };
+    this.malikVoicePlaying = false;
+    this.emitMalikSceneState();
+    this.emitHud();
+  }
+
+  private triggerMalikBeatVoice(beat: MalikSceneBeat): void {
+    const effectiveVol = this.settings.voiceVolume * this.settings.masterVolume;
+    VoiceService.setVolume(effectiveVol);
+    if (effectiveVol <= 0.01) {
+      VoiceService.startOfflineCadence(beat.text);
+      return;
+    }
+    const allowNetwork = !this.settings.offlineDialogueOnly;
+    void VoiceService.speak(beat.speakerId, beat.text, allowNetwork);
+  }
+
+  toggleMalikScenePause(): void {
+    if (!this.activeMalikScene || this.activeMalikScene.awaitingChoice) return;
+    this.activeMalikScene.paused = !this.activeMalikScene.paused;
+    if (this.activeMalikScene.paused) {
+      VoiceService.stop();
+    }
+    this.emitMalikSceneState();
+  }
+
+  advanceMalikSceneBeat(): void {
+    const s = this.activeMalikScene;
+    if (!s || s.awaitingChoice) return;
+    VoiceService.stop();
+    this.malikVoicePlaying = false;
+
+    const nextIdx = s.beatIndex + 1;
+    if (nextIdx < s.beats.length) {
+      s.beatIndex = nextIdx;
+      const beat = s.beats[nextIdx];
+      s.pauseRemaining = beat.pauseBeforeSec;
+      s.beatElapsed = 0;
+      s.voiceTriggered = false;
+      this.interiors.setMalikCafeSceneState(true, false, 0, beat.expression);
+      this.emitMalikSceneState();
+      return;
+    }
+
+    if (s.stage === 'stage_a') {
+      s.stage = 'stage_b';
+      s.beats = [...MALIK_SCENE_STAGE_B];
+      s.beatIndex = 0;
+      const b0 = s.beats[0];
+      s.pauseRemaining = b0.pauseBeforeSec;
+      s.beatElapsed = 0;
+      s.voiceTriggered = false;
+      this.audio.setMusicMood('tension');
+      this.interiors.setMalikCafeSceneState(true, false, 0, b0.expression);
+      this.emitMalikSceneState();
+      return;
+    }
+
+    if (s.stage === 'stage_b') {
+      s.stage = 'stage_c_choice';
+      s.awaitingChoice = true;
+      s.paused = false;
+      this.audio.playSting('decision');
+      this.interiors.setMalikCafeSceneState(true, false, 0, 'serious');
+      this.emitMalikSceneState();
+      return;
+    }
+
+    if (s.stage === 'stage_c_response') {
+      s.stage = 'stage_d';
+      s.beats = [...MALIK_SCENE_STAGE_D];
+      s.beatIndex = 0;
+      const d0 = s.beats[0];
+      s.pauseRemaining = d0.pauseBeforeSec;
+      s.beatElapsed = 0;
+      s.voiceTriggered = false;
+      this.audio.setMusicMood('mystery');
+      this.interiors.setMalikCafeSceneState(true, false, 0, d0.expression);
+      this.emitMalikSceneState();
+      return;
+    }
+
+    this.finishMalikCafeScene();
+  }
+
+  chooseMalikSceneOption(option: MalikChoiceOption): void {
+    const s = this.activeMalikScene;
+    if (!s || !s.awaitingChoice) return;
+    this.story.storyFlags = {
+      ...(this.story.storyFlags || {}),
+      askedMalikAboutFather: option.id,
+    };
+    const responseBeats = buildMalikStageCResponse(option);
+    s.stage = 'stage_c_response';
+    s.beats = responseBeats;
+    s.beatIndex = 0;
+    s.awaitingChoice = false;
+    s.paused = false;
+    s.pauseRemaining = responseBeats[0].pauseBeforeSec;
+    s.beatElapsed = 0;
+    s.voiceTriggered = false;
+    this.audio.playChime('objective');
+    this.interiors.setMalikCafeSceneState(true, false, 0, responseBeats[0].expression);
+    this.emitMalikSceneState();
+  }
+
+  skipMalikScene(): void {
+    const s = this.activeMalikScene;
+    if (!s) return;
+    VoiceService.stop();
+    this.malikVoicePlaying = false;
+    if (s.stage === 'stage_a' || s.stage === 'stage_b') {
+      // Never skip past asking Malik about Juma's late father — jump straight to Stage C choice
+      s.stage = 'stage_c_choice';
+      s.awaitingChoice = true;
+      s.paused = false;
+      this.audio.playSting('decision');
+      this.interiors.setMalikCafeSceneState(true, false, 0, 'serious');
+      this.emitMalikSceneState();
+      return;
+    }
+    this.finishMalikCafeScene();
+  }
+
+  private finishMalikCafeScene(): void {
+    const s = this.activeMalikScene;
+    if (!s) return;
+    const isReplay = s.isReplay;
+    this.activeMalikScene = null;
+    this.malikVoicePlaying = false;
+    VoiceService.setOnSpeakingChange(null);
+    VoiceService.stop();
+    this.interiors.setMalikCafeSceneState(false, false, 0, 'warm');
+    this.player.standUp();
+    this.mode = 'playing';
+    this.audio.setMusicMood('none');
+    this.callbacks.onMalikSceneChange?.(null);
+
+    this.story.storyFlags = {
+      ...(this.story.storyFlags || {}),
+      malikCafeSceneCompleted: true,
+    };
+    const prevMalikRel = this.story.relationships.malik ?? 10;
+    if (!isReplay && prevMalikRel < 25) {
+      this.story.relationships.malik = Math.min(100, prevMalikRel + 15);
+    }
+
+    if (!isReplay) {
+      this.missions.notifyMalikCafeCompleted(
+        (obj) => this.handleObjectiveComplete(obj),
+        (m) => this.handleMissionComplete(m),
+        this.story.decisions
+      );
+    }
+
+    this.cameraRig.snapBehind(
+      this.player.position,
+      this.player.yaw,
+      Boolean(this.activeInterior),
+      this.activeInterior?.insideBounds ?? null
+    );
+    this.postPipeline.invalidateTemporalHistory();
+    this.triggerAutoSave();
+    this.emitHud();
+  }
+
+  private updateMalikSceneSimulation(dt: number): void {
+    const s = this.activeMalikScene;
+    const seats = this.interiors.getStationCafeSeats();
+    if (!s || !seats) return;
+
+    this.player.position.set(seats.jumaPos.x, seats.floorY, seats.jumaPos.z);
+    this.player.yaw = seats.jumaPos.yaw;
+    this.player.speed = 0;
+    this.player.rig.root.position.copy(this.player.position);
+    this.player.rig.root.rotation.set(0, seats.jumaPos.yaw, 0);
+
+    const beat = s.beats[s.beatIndex];
+    if (s.awaitingChoice || s.paused) {
+      const expr = s.awaitingChoice ? 'serious' : beat?.expression ?? 'neutral';
+      this.player.rig.update(dt, 'seated_talk', 0.06, 0, 0, 0, 0, expr);
+      this.interiors.setMalikCafeSceneState(true, false, 0, expr);
+      return;
+    }
+
+    if (!beat) {
+      this.finishMalikCafeScene();
+      return;
+    }
+
+    if (s.pauseRemaining > 0) {
+      s.pauseRemaining = Math.max(0, s.pauseRemaining - dt);
+      this.player.rig.update(dt, 'seated_talk', 0.06, 0, 0, 0, 0, beat.expression);
+      this.interiors.setMalikCafeSceneState(true, false, 0, beat.expression);
+      if (s.pauseRemaining === 0 && !s.voiceTriggered) {
+        s.voiceTriggered = true;
+        this.triggerMalikBeatVoice(beat);
+      }
+      return;
+    }
+
+    if (!s.voiceTriggered) {
+      s.voiceTriggered = true;
+      this.triggerMalikBeatVoice(beat);
+    }
+
+    s.beatElapsed += dt;
+    const rawAmp = VoiceService.sampleAmplitude(dt);
+    const activeAmp = this.malikVoicePlaying ? Math.max(0.22, rawAmp) : rawAmp;
+    const malikSpeaking = beat.speakerId === 'malik';
+    const jumaSpeaking = beat.speakerId === 'juma';
+
+    this.player.rig.update(
+      dt,
+      'seated_talk',
+      jumaSpeaking ? 1 : 0.08,
+      jumaSpeaking ? activeAmp : 0,
+      0,
+      0,
+      0,
+      beat.expression
+    );
+    this.interiors.setMalikCafeSceneState(
+      true,
+      malikSpeaking,
+      malikSpeaking ? activeAmp : 0,
+      beat.expression
+    );
+
+    if (
+      s.beatElapsed >= beat.durationSec &&
+      (!this.malikVoicePlaying || s.beatElapsed >= beat.durationSec + 2.5)
+    ) {
+      this.advanceMalikSceneBeat();
+    }
+  }
+
+  recordNpcInteraction(npcId: string, summaryFact?: string, topic?: string): void {
+    const prev = this.npcMemory[npcId];
+    const now = Date.now();
+    const facts = prev ? [...prev.sharedFacts] : [];
+    const cleanFact = summaryFact?.trim().slice(0, 118);
+    if (cleanFact && !facts.includes(cleanFact)) {
+      facts.push(cleanFact);
+      if (facts.length > 8) facts.shift();
+    }
+    const topics = prev ? [...prev.topicsAsked] : [];
+    const cleanTopic = topic?.trim().slice(0, 64);
+    if (cleanTopic && !topics.includes(cleanTopic)) {
+      topics.push(cleanTopic);
+      if (topics.length > 8) topics.shift();
+    }
+    this.npcMemory[npcId] = {
+      interactionCount: (prev?.interactionCount ?? 0) + 1,
+      lastSpokenAt: now,
+      lastDistrictId: getDistrictIdAt(this.player.position.x, this.player.position.z),
+      sharedFacts: facts,
+      topicsAsked: topics,
+    };
     this.triggerAutoSave();
     this.emitHud();
   }
@@ -2176,6 +2744,14 @@ export class GameEngine {
     this.ownedNganyaMusicOn = false;
     this.audio.setNganyaMusic(false);
     this.clearTransitionTimer();
+    if (this.housingPromptTimerId !== null) {
+      window.clearTimeout(this.housingPromptTimerId);
+      this.housingPromptTimerId = null;
+    }
+    this.activeMalikScene = null;
+    this.malikVoicePlaying = false;
+    VoiceService.setOnSpeakingChange(null);
+    this.callbacks.onMalikSceneChange?.(null);
     this.callbacks.onInteriorFade?.(false);
     if (this.activeInterior) {
       this.activeInterior = null;
@@ -2210,6 +2786,16 @@ export class GameEngine {
     this.ownedOutfitIds = data.ownedOutfitIds?.length ? [...data.ownedOutfitIds] : ['starter_tee'];
     this.ownedVehicleIds = data.ownedVehicleIds?.length ? [...data.ownedVehicleIds] : ['sedan'];
     this.story = data.story ? cloneStory(data.story) : createDefaultStoryState();
+    this.housing = data.housing
+      ? {
+          rentedHomeId: data.housing.rentedHomeId,
+          paidHomeIds: [...data.housing.paidHomeIds],
+          inspectedHomeIds: [...data.housing.inspectedHomeIds],
+          visitedHomeIds: [...data.housing.visitedHomeIds],
+          rentPaidAt: data.housing.rentPaidAt,
+        }
+      : createDefaultHousingState();
+    this.npcMemory = data.npcMemory ? { ...data.npcMemory } : {};
     this.discoveredStreetIds = new Set(data.discoveredStreetIds || []);
     this.transportStats = {
       trainRides: data.transportStats?.trainRides ?? 0,
@@ -2245,11 +2831,21 @@ export class GameEngine {
 
     this.dayNight.setTime(data.timeOfDayHours ?? 9.8);
     this.missions.loadState(
-      data.activeMissionId || 'm01_welcome',
+      data.activeMissionId || 'chron_s1_01',
       data.completedMissionIds || [],
       data.missionProgress || {},
       this.story.decisions
     );
+    if (this.housing.rentedHomeId) {
+      const rentedProp = getHousingById(this.housing.rentedHomeId);
+      if (rentedProp) {
+        const s1 = this.missions.missions.find((m) => m.id === 'chron_s1_01');
+        const visitObj = s1?.objectives.find((o) => o.id === 'chron_01_visit_home');
+        if (visitObj) {
+          visitObj.targetPos = { x: rentedProp.doorPos.x, z: rentedProp.doorPos.z };
+        }
+      }
+    }
     this.applySettings({ ...DEFAULT_SETTINGS, ...(data.settings || {}) });
     this.city.expansion.streaming.resetVelocity(safeSpawn.x, safeSpawn.z);
     this.streamedDistricts = [
@@ -2336,6 +2932,14 @@ export class GameEngine {
       timeOfDayHours: this.dayNight.timeHours,
       settings: { ...this.settings },
       story: cloneStory(this.story),
+      housing: {
+        rentedHomeId: this.housing.rentedHomeId,
+        paidHomeIds: [...this.housing.paidHomeIds],
+        inspectedHomeIds: [...this.housing.inspectedHomeIds],
+        visitedHomeIds: [...this.housing.visitedHomeIds],
+        rentPaidAt: this.housing.rentPaidAt,
+      },
+      npcMemory: { ...this.npcMemory },
       transportStats: {
         trainRides: this.transportStats.trainRides,
         flightsCompleted: this.transportStats.flightsCompleted,
@@ -2773,8 +3377,8 @@ export class GameEngine {
       }
     }
 
-    // 4. Update player controller (skip ground walking when seated inside train/matatu/aircraft)
-    if (simDt > 0 && !inTrain && !inFlight && !inMatatu) {
+    // 4. Update player controller (skip ground walking when seated inside train/matatu/aircraft or indoor Malik booth scene)
+    if (simDt > 0 && !inTrain && !inFlight && !inMatatu && !this.activeMalikScene) {
       this.player.update(
         simDt,
         this.inputState,
@@ -2785,6 +3389,8 @@ export class GameEngine {
         () => this.audio.playJump(),
         () => this.audio.playBump(0.45)
       );
+    } else if (simDt > 0 && this.activeMalikScene) {
+      this.updateMalikSceneSimulation(simDt);
     }
 
     // 5. Vehicle, Matatu, Metro-Rail & Aviation audio + district ambient surf
@@ -2997,13 +3603,28 @@ export class GameEngine {
           this.player.position.z - door.entryPos.z
         );
         if (dd < 3.4 && (!bestService || dd < bestService.distance)) {
-          bestService = {
-            kind: 'interior',
-            id: door.id,
-            label: `Enter ${door.name}`,
-            sublabel: '3D Interior',
-            distance: dd,
-          };
+          const homeProp = getHousingByInteriorId(door.id);
+          const isLockedStarterHome =
+            homeProp &&
+            homeProp.id !== 'home_kilimani_terrace' &&
+            !this.housing.paidHomeIds.includes(homeProp.id);
+          if (isLockedStarterHome) {
+            bestService = {
+              kind: 'housing',
+              id: homeProp.id,
+              label: `Inspect / Rent ${homeProp.name}`,
+              sublabel: `KSh ${homeProp.monthlyRentKsh.toLocaleString()}`,
+              distance: dd,
+            };
+          } else {
+            bestService = {
+              kind: 'interior',
+              id: door.id,
+              label: `Enter ${door.name}`,
+              sublabel: '3D Interior',
+              distance: dd,
+            };
+          }
         }
       }
 
@@ -3072,6 +3693,23 @@ export class GameEngine {
     if (this.mode === 'menu' || this.mode === 'credits') {
       this.cameraRig.setFreeCinematic(false);
       this.cameraRig.updateMenuOrbit(dt);
+    } else if (this.activeMalikScene) {
+      const s = this.activeMalikScene;
+      const beat = s.beats[s.beatIndex];
+      const seats = this.interiors.getStationCafeSeats();
+      if (beat && seats) {
+        const angle = s.awaitingChoice ? 'over_shoulder_malik' : beat.cameraAngle;
+        const shotKey = s.awaitingChoice ? 'malik_stage_c_choice' : `malik_${beat.id}`;
+        this.cameraRig.updateIndoorDialogueShot(
+          dt,
+          angle,
+          shotKey,
+          seats.jumaPos,
+          seats.malikPos,
+          seats.tablePos,
+          this.activeInterior?.insideBounds ?? null
+        );
+      }
     } else if (this.mode === 'cinematic' && this.activeCinematic) {
       this.cameraRig.setFreeCinematic(false);
       const ac = this.activeCinematic;
@@ -3267,6 +3905,14 @@ export class GameEngine {
       ownedOutfitIds: [...this.ownedOutfitIds],
       ownedVehicleIds: [...this.ownedVehicleIds],
       story: cloneStory(this.story),
+      housing: {
+        rentedHomeId: this.housing.rentedHomeId,
+        paidHomeIds: [...this.housing.paidHomeIds],
+        inspectedHomeIds: [...this.housing.inspectedHomeIds],
+        visitedHomeIds: [...this.housing.visitedHomeIds],
+        rentPaidAt: this.housing.rentPaidAt,
+      },
+      npcMemoryCount: Object.keys(this.npcMemory).length,
       streamedDistricts: [...this.streamedDistricts],
       fps: loopStats.fps,
       frameTimeMs: loopStats.avgFrameMs,
@@ -3344,6 +3990,10 @@ export class GameEngine {
     dom.removeEventListener('webglcontextrestored', this.onContextRestored);
 
     this.clearTransitionTimer();
+    if (this.housingPromptTimerId !== null) {
+      window.clearTimeout(this.housingPromptTimerId);
+      this.housingPromptTimerId = null;
+    }
     if (import.meta.env.DEV) {
       const w = window as unknown as Record<string, unknown>;
       if (w.__africaCityEngine === this) delete w.__africaCityEngine;

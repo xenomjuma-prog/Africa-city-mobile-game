@@ -126,7 +126,11 @@ export type InteriorId =
   | 'fortis_office'
   | 'kilimani_apartment'
   | 'westgate_mall'
-  | 'pwani_hotel';
+  | 'pwani_hotel'
+  | 'station_cafe'
+  | 'juma_bedsitter'
+  | 'juma_studio'
+  | 'juma_executive_loft';
 
 export interface InteriorDoorInfo {
   id: InteriorId;
@@ -330,6 +334,40 @@ export interface EndingDef {
   cityImpact: string;
 }
 
+export interface HousingPropertyDef {
+  id: string;
+  interiorId: InteriorId;
+  name: string;
+  neighborhood: string;
+  districtId: DistrictId;
+  monthlyRentKsh: number;
+  sizeSqm: number;
+  tierLabel: 'Starter Room' | 'Studio Flat' | '1-Bedroom Flat' | 'Executive Loft';
+  description: string;
+  inspectionSummary: string;
+  amenities: string[];
+  tradeoffs: string[];
+  accentColor: string;
+  doorPos: Vec2;
+  spawnInside: Vec2;
+}
+
+export interface HousingState {
+  rentedHomeId: string | null;
+  paidHomeIds: string[];
+  inspectedHomeIds: string[];
+  visitedHomeIds: string[];
+  rentPaidAt?: number;
+}
+
+export interface NpcMemoryEntry {
+  interactionCount: number;
+  lastSpokenAt: number;
+  lastDistrictId?: DistrictId;
+  sharedFacts: string[];
+  topicsAsked: string[];
+}
+
 export interface StoryState {
   currentChapter: number;
   decisions: Partial<Record<DecisionId, string>>;
@@ -341,6 +379,7 @@ export interface StoryState {
   rewardedMissionIds: string[];
   completedEndingId: EndingId | null;
   unlockedEndings: EndingId[];
+  storyFlags?: Record<string, boolean | string>;
 }
 
 export interface GameSettings {
@@ -430,6 +469,8 @@ export interface SaveData {
   timeOfDayHours: number; // 0..24
   settings: GameSettings;
   story?: StoryState;
+  housing?: HousingState;
+  npcMemory?: Record<string, NpcMemoryEntry>;
   transportStats?: {
     trainRides: number;
     flightsCompleted: number;
@@ -476,7 +517,8 @@ export interface NearbyInteraction {
     | 'train_station'
     | 'helicopter'
     | 'aeroplane'
-    | 'matatu_ride';
+    | 'matatu_ride'
+    | 'housing';
   id: string;
   label: string;
   sublabel?: string;
@@ -585,6 +627,8 @@ export interface HudSnapshot {
   ownedOutfitIds: string[];
   ownedVehicleIds: VehicleType[];
   story: StoryState;
+  housing: HousingState;
+  npcMemoryCount: number;
   streamedDistricts: DistrictId[];
   fps: number;
   frameTimeMs: number;

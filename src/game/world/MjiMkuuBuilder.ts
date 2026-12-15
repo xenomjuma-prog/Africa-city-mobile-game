@@ -1325,12 +1325,15 @@ export function buildMjiMkuuCity(
       d: 12,
       floors: 5,
       rotY: Math.PI,
+      entranceId: 'juma_bedsitter',
+      entranceAccent: '#34d399',
       mats: archMats,
       trackGeo,
       trackMat,
       setShadow,
       registerSolid,
       registerAo,
+      registry: entrances,
     })
   );
   addApartmentBuilding('apt_south_w2', -94, 94, 16, 12, 4, 'cream', Math.PI);
@@ -1343,15 +1346,36 @@ export function buildMjiMkuuCity(
       d: 12,
       floors: 5,
       rotY: Math.PI,
+      entranceId: 'juma_studio',
+      entranceAccent: '#38bdf8',
       mats: archMats,
       trackGeo,
       trackMat,
       setShadow,
       registerSolid,
       registerAo,
+      registry: entrances,
     })
   );
   addApartmentBuilding('apt_east_2', 94, 34, 15, 12, 4, 'ochre', -Math.PI / 2);
+  {
+    const loftDoor = buildAnimatedEntranceAssembly({
+      id: 'juma_executive_loft',
+      style: 'sliding_glass',
+      width: 2.6,
+      height: 2.8,
+      accentColor: '#f59e0b',
+      worldX: 86.2,
+      worldZ: 34.0,
+      mats: archMats,
+      trackGeo,
+      trackMat,
+      registry: entrances,
+    });
+    loftDoor.rotation.y = -Math.PI / 2;
+    loftDoor.position.set(87.9, SIDEWALK_HEIGHT + 0.02, 34.0);
+    group.add(loftDoor);
+  }
   addApartmentBuilding('apt_sw_corner', -45, 44, 13, 10, 4, 'cream', 0);
 
   // =========================================================
@@ -1697,6 +1721,82 @@ export function buildMjiMkuuCity(
     '#f59e0b',
     0
   );
+
+  // Central Station Café & Transit Office (right across from Malik at Central Grand Station!)
+  {
+    const scx = 42;
+    const scz = 112;
+    const scGroup = new THREE.Group();
+    scGroup.position.set(scx, SIDEWALK_HEIGHT, scz);
+    scGroup.rotation.y = Math.PI / 2;
+
+    const wallMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.concreteWall,
+        color: 0xe9dcc9,
+        roughness: 0.82,
+      })
+    );
+    const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.0, 4.9, 8.6)), wallMat);
+    body.position.y = 2.45;
+    setShadow(body, true, true);
+    scGroup.add(body);
+
+    const roofTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.6, 0.56, 9.2)), terracottaMat);
+    roofTrim.position.y = 5.1;
+    scGroup.add(roofTrim);
+
+    const awning = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(9.6, 0.14, 2.5)),
+      trackMat(new THREE.MeshStandardMaterial({ map: textures.dukaAwningGreen, roughness: 0.72, side: THREE.DoubleSide }))
+    );
+    awning.position.set(0, 3.15, 5.25);
+    awning.rotation.x = 0.24;
+    scGroup.add(awning);
+
+    const winGlow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 2.2, 0.12)), warmSignEmissive);
+    winGlow.position.set(-2.0, 1.55, 4.32);
+    const winGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.5, 2.25, 0.16)), lobbyGlassMat);
+    winGlass.position.set(-2.0, 1.55, 4.38);
+    scGroup.add(winGlow, winGlass);
+
+    const scSignTex = createSignTexture(
+      'STATION CAFÉ & TRANSIT',
+      'CHAI · HIGHLAND ROAST · OFFICE',
+      '#142530',
+      '#f8f5ef',
+      '#e59a24',
+      maxAnisotropy
+    );
+    disposables.push(scSignTex);
+    const scSign = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(9.2, 1.25, 0.18)),
+      trackMat(new THREE.MeshStandardMaterial({ map: scSignTex, roughness: 0.4 }))
+    );
+    scSign.position.set(0, 4.15, 4.42);
+    scGroup.add(scSign);
+
+    const scDoor = buildAnimatedEntranceAssembly({
+      id: 'station_cafe',
+      style: 'double_swing',
+      width: 2.2,
+      height: 2.65,
+      accentColor: '#e59a24',
+      worldX: 47.4,
+      worldZ: 112.0,
+      mats: archMats,
+      trackGeo,
+      trackMat,
+      registry: entrances,
+    });
+    // Local x = +0.0 maps to world z = 112; local z = +4.4 maps to world x = 46.4 (threshold at 47.4)
+    scDoor.position.set(0.0, 0.02, 4.38);
+    scGroup.add(scDoor);
+
+    group.add(scGroup);
+    registerAo(scx, scz, 8.6, 10.0);
+    registerSolid('station_cafe_bldg', scx, scz, 8.8, 10.2, 5.2, '#e59a24');
+  }
 
   // =========================================================
   // 9. SAFARI PETROL STATION (NW OUTER BLOCK -96, -32)

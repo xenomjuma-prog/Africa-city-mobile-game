@@ -335,7 +335,7 @@ export const CharacterShowcaseModal: React.FC<CharacterShowcaseModalProps> = ({ 
         upgradedRig.update(simDt, st.anim, spd, amp);
       }
       if (legacyRig) {
-        legacyRig.update(simDt, st.anim, spd, amp);
+        legacyRig.update(simDt, st.anim === 'seated_talk' ? 'sit' : st.anim, spd, amp);
       }
 
       const cur = curOrbitRef.current;

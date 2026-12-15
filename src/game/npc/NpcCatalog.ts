@@ -801,7 +801,7 @@ export const NPC_CATALOG: NpcProfile[] = [
     locationLabel: 'Westgate Galleria',
     personality: 'Sharp, analytical, sophisticated financial strategist who sees through corporate smoke and municipal shell games.',
     bio: 'Advises Juma on commercial property acquisitions, logistics contracts, and corporate investments while keeping her own visionary ambitions in play.',
-    voiceName: 'Aoede',
+    voiceName: 'Zephyr',
     accentColor: '#34d399',
     greeting:
       'Good to see you, Juma. The commercial markets in Westgate and Upper Hill are volatile. Let’s make sure every contract we sign holds real equity.',

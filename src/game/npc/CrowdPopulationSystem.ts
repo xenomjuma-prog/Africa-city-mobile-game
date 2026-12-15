@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CollisionSystem } from '../physics/CollisionSystem';
 import { surfaceHeightAt } from '../player/PlayerController';
 import type { TrainStationDoorEvent } from '../transport/RailwaySystem';
-import type { DistrictId, GraphicsQuality, TimePeriod } from '../types';
+import type { DistrictId, GraphicsQuality, NearbyInteraction, TimePeriod } from '../types';
 import { getSharedFabricBumpTexture, getSharedSkinBumpTexture } from '../world/ProceduralTextures';
 import {
   createCrowdHandGeometry,
@@ -931,6 +931,7 @@ export class CrowdPopulationSystem {
 
   private lastInstCount = -1;
   private instanceColorDirty = true;
+  private talkingAgentIdx = -1;
 
   constructor(contactShadowTex: THREE.Texture, enableShadows: boolean) {
     this.group.name = 'MjiMkuuCrowdPopulation';
@@ -1119,6 +1120,43 @@ export class CrowdPopulationSystem {
       indoorsCount: this.statIndoors,
       seatedCount: this.statSeated,
       queuedCount: this.statQueued,
+    };
+  }
+
+  setTalkingAgent(agentIdx: number): void {
+    this.talkingAgentIdx = agentIdx;
+  }
+
+  getAgentPosition(agentIdx: number, out: THREE.Vector3): THREE.Vector3 | null {
+    const a = this.agents[agentIdx];
+    if (!a || !a.active || a.isInside) return null;
+    out.set(a.x, a.y, a.z);
+    return out;
+  }
+
+  findNearestInteractableAgent(playerPos: THREE.Vector3, maxRange = 3.8): NearbyInteraction | null {
+    let best: AmbientAgent | null = null;
+    let bestDistSq = maxRange * maxRange;
+    for (let s = 0; s < this.pool.length; s++) {
+      const idx = this.pool[s].assignedAgentIndex;
+      if (idx < 0) continue;
+      const a = this.agents[idx];
+      if (!a || !a.active || a.isInside) continue;
+      const dx = a.x - playerPos.x;
+      const dz = a.z - playerPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = a;
+      }
+    }
+    if (!best) return null;
+    return {
+      kind: 'npc',
+      id: best.profile.id,
+      label: `Talk to ${best.profile.name}`,
+      sublabel: best.profile.occupationLabel,
+      distance: Math.sqrt(bestDistSq),
     };
   }
 
@@ -1660,6 +1698,15 @@ export class CrowdPopulationSystem {
     if (a.waveCooldown > 0) a.waveCooldown = Math.max(0, a.waveCooldown - dt);
     a.lookYawOffset *= Math.exp(-4 * dt);
 
+    if (a.index === this.talkingAgentIdx) {
+      const toPlayerYaw = Math.atan2(playerPos.x - a.x, playerPos.z - a.z);
+      a.yaw = angleLerp(a.yaw, toPlayerYaw, 1 - Math.exp(-8 * dt));
+      a.phase += dt * 1.1;
+      a.gesturePhase += dt * 2.1;
+      a.lookYawOffset = 0;
+      return;
+    }
+
     // Friendly / energetic greeting when player walks close on foot
     if (!isPlayerDriving && !a.isInside && a.distSqToPlayer < 23.04) {
       const p = a.profile.personality;
@@ -1912,6 +1959,7 @@ export class CrowdPopulationSystem {
   }
 
   private getAgentAnimState(a: AmbientAgent): RigAnimState {
+    if (a.index === this.talkingAgentIdx) return 'talk';
     if (a.behaviour === 'sit_bench') return 'sit';
     if (a.behaviour === 'queue') return 'queue';
     if (a.behaviour === 'wait_crossing') return 'idle';
