@@ -16,10 +16,10 @@ export const MissionTitleBanner: React.FC<MissionTitleBannerProps> = ({ card }) 
       : '#38bdf8';
 
   return (
-    <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 w-full max-w-md">
-      <div className="bg-[#0a0e14]/92 border border-white/15 rounded-md px-5 py-3 text-center shadow-2xl">
+    <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 w-full max-w-lg">
+      <div className="bg-[#0a0e14]/94 border border-white/15 rounded-md px-5 py-3.5 text-center shadow-2xl">
         <div
-          className="text-[10px] sm:text-[11px] uppercase tracking-[0.26em] font-semibold"
+          className="text-[10px] sm:text-[11px] uppercase tracking-[0.24em] font-semibold"
           style={{ color: accent }}
         >
           {card.kicker}
@@ -28,7 +28,9 @@ export const MissionTitleBanner: React.FC<MissionTitleBannerProps> = ({ card }) 
           {card.title}
         </div>
         {card.subtitle && (
-          <div className="text-xs text-slate-300 mt-0.5 truncate">{card.subtitle}</div>
+          <div className="text-xs sm:text-sm text-slate-200 font-medium mt-1 leading-snug">
+            {card.subtitle}
+          </div>
         )}
         {card.rewardText && (
           <div className="text-xs font-mono text-amber-300 font-semibold mt-1">

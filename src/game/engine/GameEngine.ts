@@ -1465,7 +1465,7 @@ export class GameEngine {
     });
     const shots = filteredShots.length > 0 ? filteredShots : def.shots;
 
-    if (!this.story.seenCinematics.includes(def.id)) {
+    if (def.id !== 'chronicles_game_intro' && !this.story.seenCinematics.includes(def.id)) {
       this.story.seenCinematics.push(def.id);
     }
 
@@ -1481,7 +1481,17 @@ export class GameEngine {
       awaitingDecision: null,
       followupLine: null,
     };
+    const prevMode = this.mode;
     this.mode = 'cinematic';
+    if (prevMode === 'paused') {
+      this.loop.resetOnResume(performance.now());
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.frameId = 0;
+      if (!this.disposed && !this.isHidden) {
+        this.scheduleNext();
+      }
+    }
     this.clearAllInputs();
     this.cameraRig.resetCinematicShot();
     this.postPipeline.invalidateTemporalHistory();
@@ -1502,15 +1512,16 @@ export class GameEngine {
     );
 
     // Ensure district streaming covers the cutscene's camera focus immediately
-    if (first?.camLook) {
+    if (first?.camLook || first?.camPos) {
+      const look = first.camLook || first.camPos!;
       this.streamedDistricts = [
-        ...this.city.expansion.updateStreaming(first.camLook.x, first.camLook.z, this.settings.graphics),
+        ...this.city.expansion.updateStreaming(look.x, look.z, this.effectiveQuality, 0, this.viewDistanceScale),
       ];
     } else if (first?.focusNpcId) {
       const np = this.npcs.getNpcPosition(first.focusNpcId);
       if (np) {
         this.streamedDistricts = [
-          ...this.city.expansion.updateStreaming(np.x, np.z, this.settings.graphics),
+          ...this.city.expansion.updateStreaming(np.x, np.z, this.effectiveQuality, 0, this.viewDistanceScale),
         ];
       }
     }
@@ -1544,6 +1555,19 @@ export class GameEngine {
           ? shot.speakerId
           : null
       );
+      if (shot.camLook || shot.camPos) {
+        const focus = shot.camLook || shot.camPos!;
+        this.streamedDistricts = [
+          ...this.city.expansion.updateStreaming(focus.x, focus.z, this.effectiveQuality, 0, this.viewDistanceScale),
+        ];
+      } else if (shot.focusNpcId) {
+        const np = this.npcs.getNpcPosition(shot.focusNpcId);
+        if (np) {
+          this.streamedDistricts = [
+            ...this.city.expansion.updateStreaming(np.x, np.z, this.effectiveQuality, 0, this.viewDistanceScale),
+          ];
+        }
+      }
       this.emitCinematic();
       return;
     }
@@ -1676,6 +1700,10 @@ export class GameEngine {
     this.decisionCooldownSec = 2.5;
     this.callbacks.onCinematicChange(null);
 
+    if (finished && !this.story.seenCinematics.includes(finished.id)) {
+      this.story.seenCinematics.push(finished.id);
+    }
+
     if (finished?.endingId) {
       this.mode = 'credits';
       this.audio.setMusicMood(finished.musicMood);
@@ -1692,8 +1720,35 @@ export class GameEngine {
     const targetYaw = this.vehicles.activeVehicle
       ? this.vehicles.activeVehicle.yaw
       : this.player.yaw;
+    this.streamedDistricts = [
+      ...this.city.expansion.updateStreaming(
+        targetPos.x,
+        targetPos.z,
+        this.effectiveQuality,
+        0,
+        this.viewDistanceScale
+      ),
+    ];
     this.cameraRig.snapBehind(targetPos, targetYaw, Boolean(this.activeInterior));
     this.postPipeline.invalidateTemporalHistory();
+
+    // Only after the opening cinematic finishes or is skipped, present Mission 01 in the playable scene
+    const activeM = this.missions.getActiveMission();
+    if (finished?.id === 'chronicles_game_intro' && activeM?.id === 'chron_s1_01') {
+      const activeObj = this.missions.getActiveObjective() || activeM.objectives[0];
+      const objLabel = activeObj
+        ? getObjectiveDisplayLabel(activeObj, this.story.decisions)
+        : 'Meet Malik at Central Grand Station';
+      this.audio.playChime('ui');
+      this.callbacks.onTitleCard({
+        id: `start_${activeM.id}_${Date.now()}`,
+        kicker: 'THE MJI MKUU CHRONICLES · SEASON 1: A NEW BEGINNING',
+        title: 'MISSION 01 — RETURN TO MJI MKUU',
+        subtitle: `Objective: ${objLabel}.`,
+        tone: 'start',
+      });
+    }
+
     this.triggerAutoSave();
     this.emitHud();
   }
@@ -1717,13 +1772,12 @@ export class GameEngine {
       this.ownedNganyaMusicOn = false;
       this.audio.setNganyaMusic(false);
     }
-    this.selectMission('chron_s1_01');
+    this.selectMission('chron_s1_01', true);
     this.player.teleport(52, 104, Math.PI * 0.25, 0.14);
-    this.dayNight.setTime(7.5);
+    this.dayNight.setTime(6.5);
     this.streamedDistricts = [
       ...this.city.expansion.updateStreaming(52, 104, this.effectiveQuality, 0, this.viewDistanceScale),
     ];
-    this.triggerAutoSave();
     this.startCutscene('chronicles_game_intro');
   }
 
@@ -1780,10 +1834,9 @@ export class GameEngine {
     return this.missions.isMissionUnlocked(mission);
   }
 
-  selectMission(missionId: string): void {
+  selectMission(missionId: string, silent = false): void {
     const m = this.missions.selectMission(missionId, this.story.decisions);
     if (!m) return;
-    this.audio.playChime('ui');
     if (this.vehicles.activeVehicle) {
       this.missions.notifyEnteredVehicle(
         this.vehicles.activeVehicle.spec.type,
@@ -1792,14 +1845,22 @@ export class GameEngine {
         this.story.decisions
       );
     }
-    const nextObj = this.missions.getActiveObjective() || m.objectives[0];
-    this.callbacks.onTitleCard({
-      id: `start_${m.id}_${Date.now()}`,
-      kicker: `${m.code} · Chapter ${m.chapter}`,
-      title: m.title,
-      subtitle: nextObj ? getObjectiveDisplayLabel(nextObj, this.story.decisions) : m.summary,
-      tone: 'start',
-    });
+    if (!silent) {
+      this.audio.playChime('ui');
+      const nextObj = this.missions.getActiveObjective() || m.objectives[0];
+      const isMission01 = m.id === 'chron_s1_01';
+      this.callbacks.onTitleCard({
+        id: `start_${m.id}_${Date.now()}`,
+        kicker: isMission01
+          ? 'THE MJI MKUU CHRONICLES · SEASON 1: A NEW BEGINNING'
+          : `${m.code} · Chapter ${m.chapter}`,
+        title: isMission01 ? 'MISSION 01 — RETURN TO MJI MKUU' : m.title,
+        subtitle: nextObj
+          ? `Objective: ${getObjectiveDisplayLabel(nextObj, this.story.decisions)}.`
+          : m.summary,
+        tone: 'start',
+      });
+    }
     this.emitHud();
   }
 

@@ -95,10 +95,11 @@ export default function App() {
     if (titleCardTimerRef.current !== null) {
       window.clearTimeout(titleCardTimerRef.current);
     }
+    const durationMs = card.tone === 'start' ? 5600 : 4200;
     titleCardTimerRef.current = window.setTimeout(() => {
       setTitleCard(null);
       titleCardTimerRef.current = null;
-    }, 3800);
+    }, durationMs);
   }, []);
 
   // Initialize Three.js GameEngine exactly once inside isolated container ref
@@ -251,8 +252,15 @@ export default function App() {
     if (!eng) return;
     eng.unlockAudio();
     setMenuSettingsOpen(false);
-    if (!hasSave) {
-      eng.startCutscene('chronicles_game_intro');
+    const curSave = savedDataRef.current;
+    const needsChroniclesIntro =
+      !hasSave ||
+      (!isLegacySave &&
+        curSave?.activeMissionId === 'chron_s1_01' &&
+        (curSave?.completedMissionIds.length ?? 0) === 0 &&
+        !curSave?.story?.seenCinematics.includes('chronicles_game_intro'));
+    if (needsChroniclesIntro) {
+      eng.startChroniclesCampaign();
       return;
     }
     setMode('playing');
@@ -265,9 +273,6 @@ export default function App() {
     eng.unlockAudio();
     setMenuSettingsOpen(false);
     eng.startChroniclesCampaign();
-    const data = eng.exportSaveData();
-    savedDataRef.current = data;
-    void SaveService.saveGame(data);
   };
 
   const handleWatchIntro = () => {
@@ -275,7 +280,11 @@ export default function App() {
     if (!eng) return;
     eng.unlockAudio();
     setMenuSettingsOpen(false);
-    eng.startCutscene('chronicles_game_intro');
+    if (!hasSave) {
+      eng.startChroniclesCampaign();
+      return;
+    }
+    eng.replayIntroMovie();
   };
 
   const handleNewGame = async () => {
@@ -292,7 +301,7 @@ export default function App() {
     eng.setTouchSprint(false);
     eng.loadSaveData(fresh);
     setMenuSettingsOpen(false);
-    eng.startCutscene('chronicles_game_intro');
+    eng.startChroniclesCampaign();
   };
 
   const handleSave = async () => {

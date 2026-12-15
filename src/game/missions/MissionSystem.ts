@@ -38,8 +38,8 @@ export function createInitialMissions(): MissionDef[] {
       objectives: [
         {
           id: 'chron_01_meet_malik',
-          label: 'Meet Malik at Central Station',
-          description: 'Walk to the grand terminal concourse south of CBD and talk with Malik.',
+          label: 'Meet Malik at Central Grand Station',
+          description: 'Walk to the Central Grand Station concourse south of CBD and talk with Malik.',
           type: 'talk',
           targetNpcId: 'malik',
           targetPos: { x: 58, z: 110 },

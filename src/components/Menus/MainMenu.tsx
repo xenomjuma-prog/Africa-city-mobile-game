@@ -105,7 +105,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             className="game-surface inline-flex h-12 items-center gap-2 rounded-lg px-4 text-sm font-semibold text-white/90 hover:border-[#e59a24]/60 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Film className="h-4 w-4 text-[#38bdf8]" />
-            <span>Watch Intro</span>
+            <span>{hasSave ? 'Replay Introduction' : 'Watch Intro'}</span>
           </button>
 
           {hasSave && (

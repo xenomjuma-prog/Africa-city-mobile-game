@@ -38,11 +38,11 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
           <div className="text-[11px] uppercase tracking-[0.22em] text-amber-400/90 font-semibold truncate">
             {cutscene.kicker || 'Story Scene'} · {cutscene.title}
           </div>
-          <div className="flex items-center gap-1.5 mt-1">
+          <div className="flex items-center gap-1 mt-1">
             {shots.map((s, idx) => (
               <div
                 key={s.id}
-                className="h-[2px] w-7 sm:w-10 transition-colors"
+                className="h-[2px] w-4 sm:w-7 transition-colors"
                 style={{
                   backgroundColor:
                     idx < shotIndex
@@ -124,15 +124,15 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
             </div>
           </div>
         ) : shot?.titleCard && !followupLine ? (
-          <div className="text-center max-w-xl px-6 py-5 bg-[#06080c]/75 border border-white/10 rounded">
-            <div className="text-[11px] sm:text-xs uppercase tracking-[0.32em] text-amber-400 font-semibold">
+          <div className="text-center max-w-2xl px-6 py-5 bg-[#06080c]/80 border border-white/15 rounded-lg shadow-2xl">
+            <div className="text-[11px] sm:text-xs uppercase tracking-[0.3em] text-amber-400 font-semibold">
               {shot.titleCard.kicker}
             </div>
-            <h1 className="mt-1.5 font-display text-4xl sm:text-6xl font-bold uppercase tracking-[0.06em] text-[#f8f5ec] leading-none">
+            <h1 className="mt-1.5 font-display text-3xl sm:text-5xl font-bold uppercase tracking-[0.05em] text-[#f8f5ec] leading-tight">
               {shot.titleCard.title}
             </h1>
             {shot.titleCard.subtitle && (
-              <div className="mt-2 text-xs sm:text-sm tracking-[0.14em] uppercase text-slate-300">
+              <div className="mt-2 text-xs sm:text-sm tracking-[0.18em] uppercase text-slate-200 font-semibold">
                 {shot.titleCard.subtitle}
               </div>
             )}
