@@ -76,6 +76,7 @@ import {
   ROAD_WIDTH,
 } from '../../game/world/CityData';
 import { PWAInstallButton } from './PWAInstallButton';
+import { AfiVoiceDiagnosticsCard } from '../Diagnostics/AfiVoiceDiagnosticsCard';
 
 export type PauseTab = 'overview' | 'story' | 'missions' | 'shop' | 'map' | 'settings';
 export type ShopSubTab = 'wardrobe' | 'vehicles' | 'restaurant';
@@ -2389,6 +2390,13 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   />
                   <span>Force offline NPC dialogue (zero Gemini API calls)</span>
                 </label>
+
+                <AfiVoiceDiagnosticsCard
+                  compact
+                  allowCloud={
+                    !settings.offlineDialogueOnly && settings.afiProviderMode !== 'local-only'
+                  }
+                />
 
                 <div className="pt-2">
                   <PWAInstallButton variant="subtle" />

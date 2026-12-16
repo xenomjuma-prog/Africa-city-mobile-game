@@ -1,0 +1,86 @@
+import type { AFILanguage } from '../types/AFITypes';
+
+export type VoiceProviderKind =
+  | 'cache'
+  | 'browser-tts'
+  | 'gemini-cloud'
+  | 'subtitle-fallback';
+
+export type VoicePlaybackMode = 'local-only' | 'auto' | 'cloud-assisted';
+
+export type VoiceAudioContextState =
+  | 'uninitialized'
+  | 'suspended'
+  | 'running'
+  | 'closed'
+  | 'unsupported';
+
+export type VoiceGenerationStatus = 'idle' | 'generating' | 'ready' | 'error' | 'skipped';
+export type VoiceDecodingStatus = 'idle' | 'decoding' | 'decoded' | 'error';
+export type VoicePlaybackStatus = 'idle' | 'playing' | 'paused' | 'completed' | 'error';
+
+export type VoiceErrorCode = 'QUOTA_EXHAUSTED' | 'NO_API_KEY' | 'AUTH_ERROR' | 'ERROR';
+
+export interface VoiceCharacterProfile {
+  speakerId: string;
+  displayName: string;
+  gender: 'male' | 'female' | 'neutral';
+  voiceName: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
+  pitch: number; // 0.7..1.4 for browser/OS TTS consistency
+  rate: number;  // 0.85..1.15
+  langHint: string;
+  speechStyle: string;
+}
+
+export interface VoiceSpeakMeta {
+  name?: string;
+  archetype?: string;
+  occupation?: string;
+  districtName?: string;
+  personality?: string;
+  voiceName?: string;
+  speechStyle?: string;
+  language?: AFILanguage | 'auto';
+}
+
+export interface VoiceSpeakRequest {
+  speakerId: string;
+  text: string;
+  allowNetwork: boolean;
+  mode?: VoicePlaybackMode;
+  meta?: VoiceSpeakMeta;
+  onStart?: (provider: VoiceProviderKind) => void;
+  onEnd?: (result: VoicePlaybackResult) => void;
+}
+
+export interface VoicePlaybackResult {
+  played: boolean;
+  source: VoiceProviderKind;
+  /** Legacy compatibility alias kept for existing callers/diagnostics */
+  legacySource?: 'cache' | 'gemini' | 'offline-cadence';
+  code?: VoiceErrorCode;
+  retryAfterSeconds?: number;
+  error?: string;
+  durationMs?: number;
+  formatNote?: string;
+}
+
+export interface VoiceDiagnosticsSnapshot {
+  activeProvider: VoiceProviderKind | 'none';
+  speechSynthesisSupported: boolean;
+  browserVoicesCount: number;
+  offlineBrowserVoicesCount: number;
+  audioContextState: VoiceAudioContextState;
+  audioUnlocked: boolean;
+  generationStatus: VoiceGenerationStatus;
+  decodingStatus: VoiceDecodingStatus;
+  playbackStatus: VoicePlaybackStatus;
+  lastError: string | null;
+  cachedClipCount: number;
+  offlineVoiceReady: boolean;
+  offlineVoiceReason: string;
+  lastSpokenSpeaker: string | null;
+  lastSpokenFormat: string | null;
+  lastAudioDurationMs: number | null;
+  queueLength: number;
+}

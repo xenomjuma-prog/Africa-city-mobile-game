@@ -591,4 +591,19 @@ export const SaveService = {
       await pruneTtsCache(MAX_IDB_TTS_ENTRIES);
     }
   },
+
+  async countCachedTtsAudio(): Promise<number> {
+    const db = await openDB();
+    if (!db) return 0;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_TTS, 'readonly');
+        const req = tx.objectStore(STORE_TTS).count();
+        req.onsuccess = () => resolve(typeof req.result === 'number' ? req.result : 0);
+        req.onerror = () => resolve(0);
+      } catch {
+        resolve(0);
+      }
+    });
+  },
 };

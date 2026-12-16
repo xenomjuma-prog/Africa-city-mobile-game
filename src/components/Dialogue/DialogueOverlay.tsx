@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   History,
+  Pause,
+  Play,
   Send,
   ShoppingBag,
   Volume2,
@@ -29,12 +31,13 @@ import { VoiceService, type VoicePlaybackResult } from '../../services/VoiceServ
 
 function formatVoiceStatus(res: VoicePlaybackResult): string {
   if (res.source === 'cache') return 'Cached voice';
-  if (res.source === 'gemini') return 'Gemini voice';
+  if (res.source === 'gemini-cloud') return 'Gemini cloud voice';
+  if (res.source === 'browser-tts') return 'Device voice';
   if (res.code === 'QUOTA_EXHAUSTED') return 'Voice quota reached';
   if (res.code === 'AUTH_ERROR') return 'Voice unauthorized';
   if (res.code === 'NO_API_KEY') return 'Subtitles only';
   if (res.error) return 'Subtitles only';
-  return 'Offline subtitles';
+  return 'Subtitles only';
 }
 
 interface DialogueOverlayProps {
@@ -71,6 +74,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [voicePaused, setVoicePaused] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -124,7 +128,10 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
 
   useEffect(() => {
     mountedRef.current = true;
-    VoiceService.setOnSpeakingChange(setSpeaking);
+    VoiceService.setOnSpeakingChange((isSpk) => {
+      setSpeaking(isSpk);
+      setVoicePaused(VoiceService.isPausedState());
+    });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
@@ -196,7 +203,16 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         setMessages(saved);
         const lastNpc = [...saved].reverse().find((m) => m.role === 'npc');
         if (lastNpc && !voiceMutedRef.current) {
-          void VoiceService.speak(npc.id, lastNpc.text, false, npc.meta);
+          void VoiceService.speak(
+            npc.id,
+            lastNpc.text,
+            false,
+            { ...npc.meta, language: settings.language },
+            { mode: effectiveProviderMode === 'local-only' ? 'local-only' : 'auto' }
+          ).then((r) => {
+            if (cancelled || voiceMutedRef.current) return;
+            setVoiceNote(formatVoiceStatus(r));
+          });
         } else if (lastNpc) {
           VoiceService.startOfflineCadence(lastNpc.text);
         }
@@ -213,7 +229,13 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         void SaveService.saveDialogueHistory(npc.id, [greetMsg]);
         onRecordRef.current?.(npc.id, greetingText, 'greeting');
         if (!voiceMutedRef.current) {
-          void VoiceService.speak(npc.id, greetingText, canUseGemini, npc.meta).then((r) => {
+          void VoiceService.speak(
+            npc.id,
+            greetingText,
+            canUseGemini,
+            { ...npc.meta, language: settings.language },
+            { mode: effectiveProviderMode === 'local-only' ? 'local-only' : 'auto' }
+          ).then((r) => {
             if (cancelled || voiceMutedRef.current) return;
             setVoiceNote(formatVoiceStatus(r));
             setVoiceQuotaNotice(r.code === 'QUOTA_EXHAUSTED' ? r.error || null : null);
@@ -276,7 +298,13 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     setMessages(next);
 
     if (!voiceMutedRef.current) {
-      const res = await VoiceService.speak(npc.id, replyText, allowNetworkVoice, npc.meta);
+      const res = await VoiceService.speak(
+        npc.id,
+        replyText,
+        allowNetworkVoice,
+        { ...npc.meta, language: settings.language },
+        { mode: effectiveProviderMode === 'local-only' ? 'local-only' : 'auto' }
+      );
       if (!mountedRef.current || voiceMutedRef.current) return;
       setVoiceNote(formatVoiceStatus(res));
       setVoiceQuotaNotice(res.code === 'QUOTA_EXHAUSTED' ? res.error || null : null);
@@ -402,8 +430,19 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
     void appendAndSpeakNpc(messages, reply, 'offline', false, topic);
   };
 
+  const handleTogglePauseVoice = () => {
+    if (VoiceService.isPausedState()) {
+      VoiceService.resume();
+      setVoicePaused(false);
+    } else if (speaking) {
+      VoiceService.pause();
+      setVoicePaused(true);
+    }
+  };
+
   const handleReplayVoice = () => {
     if (!latestNpcMsg) return;
+    VoiceService.unlock();
     if (speaking) {
       VoiceService.stop();
       return;
@@ -414,7 +453,13 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
       return;
     }
     setVoiceNote(null);
-    void VoiceService.speak(npc.id, latestNpcMsg.text, canUseGemini, npc.meta).then((r) => {
+    void VoiceService.speak(
+      npc.id,
+      latestNpcMsg.text,
+      canUseGemini,
+      { ...npc.meta, language: settings.language },
+      { mode: effectiveProviderMode === 'local-only' ? 'local-only' : 'auto' }
+    ).then((r) => {
       if (!mountedRef.current || voiceMutedRef.current) return;
       setVoiceNote(formatVoiceStatus(r));
       setVoiceQuotaNotice(r.code === 'QUOTA_EXHAUSTED' ? r.error || null : null);
@@ -597,19 +642,31 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
             )}
           </div>
           {latestNpcMsg && !loading && (
-            <button
-              type="button"
-              onClick={handleReplayVoice}
-              title={speaking ? 'Stop voice' : 'Play voice'}
-              className={`shrink-0 flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                speaking
-                  ? 'border-[#e59a24] bg-[#e59a24]/20 text-[#f7c85c]'
-                  : 'border-white/15 bg-white/5 text-white/80 hover:bg-white/10'
-              }`}
-            >
-              <Volume2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{speaking ? 'Speaking' : 'Speak'}</span>
-            </button>
+            <div className="shrink-0 flex items-center gap-1.5">
+              {(speaking || voicePaused) && (
+                <button
+                  type="button"
+                  onClick={handleTogglePauseVoice}
+                  title={voicePaused ? 'Resume voice' : 'Pause voice'}
+                  className="flex h-9 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-white/85 hover:bg-white/10 cursor-pointer"
+                >
+                  {voicePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleReplayVoice}
+                title={speaking ? 'Stop voice' : 'Play voice'}
+                className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                  speaking
+                    ? 'border-[#e59a24] bg-[#e59a24]/20 text-[#f7c85c]'
+                    : 'border-white/15 bg-white/5 text-white/80 hover:bg-white/10'
+                }`}
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{speaking ? 'Stop' : 'Speak'}</span>
+              </button>
+            </div>
           )}
         </div>
 

@@ -1,46 +1,206 @@
+import { decodeAudioForPlayback } from '../afi/voice/AudioBufferDecoder';
+import { BrowserSpeechProvider } from '../afi/voice/BrowserSpeechProvider';
+import { resolveCharacterVoiceProfile } from '../afi/voice/VoiceProfiles';
+import type {
+  VoiceAudioContextState,
+  VoiceDiagnosticsSnapshot,
+  VoiceErrorCode,
+  VoicePlaybackMode,
+  VoicePlaybackResult,
+  VoiceProviderKind,
+  VoiceSpeakMeta,
+  VoiceSpeakRequest,
+} from '../afi/voice/VoiceTypes';
 import { SaveService } from './SaveService';
 
-export type VoiceErrorCode = 'QUOTA_EXHAUSTED' | 'NO_API_KEY' | 'AUTH_ERROR' | 'ERROR';
+export type { VoiceErrorCode, VoicePlaybackMode, VoicePlaybackResult, VoiceDiagnosticsSnapshot };
 
-export interface VoicePlaybackResult {
-  played: boolean;
-  source: 'cache' | 'gemini' | 'offline-cadence';
-  code?: VoiceErrorCode;
-  retryAfterSeconds?: number;
-  error?: string;
-}
+type DiagnosticsListener = (snapshot: VoiceDiagnosticsSnapshot) => void;
 
 class VoiceServiceImpl {
   private audioCtx: AudioContext | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
+  private activeAudioEl: HTMLAudioElement | null = null;
+  private activeObjectUrl: string | null = null;
+  private activePlaybackType: 'none' | 'webaudio' | 'htmlaudio' | 'browser-tts' | 'cadence' = 'none';
+  private activeAudioBuffer: AudioBuffer | null = null;
+  private activeStartOffsetSec = 0;
+  private activeStartedAtCtxTime = 0;
+  private activeExpectedSeq = 0;
+
   private analyser: AnalyserNode | null = null;
   private gainNode: GainNode | null = null;
   private freqData: Uint8Array<ArrayBuffer> | null = null;
   private cadenceTimer = 0;
   private cadenceDuration = 0;
   private isPlayingAudio = false;
+  private isPaused = false;
   private onSpeakingChange: ((speaking: boolean) => void) | null = null;
   private volume = 0.95;
   private requestSeq = 0;
   private quotaCooldownUntilMs = 0;
   private lastQuotaError: string | null = null;
+  private gestureListenersBound = false;
+  private lastSpeakRequest: VoiceSpeakRequest | null = null;
+  private queue: VoiceSpeakRequest[] = [];
+  private processingQueue = false;
+  private cachedCount = 0;
+
+  private diagnosticsListeners = new Set<DiagnosticsListener>();
+  private diagnostics: VoiceDiagnosticsSnapshot = {
+    activeProvider: 'none',
+    speechSynthesisSupported: false,
+    browserVoicesCount: 0,
+    offlineBrowserVoicesCount: 0,
+    audioContextState: 'uninitialized',
+    audioUnlocked: false,
+    generationStatus: 'idle',
+    decodingStatus: 'idle',
+    playbackStatus: 'idle',
+    lastError: null,
+    cachedClipCount: 0,
+    offlineVoiceReady: false,
+    offlineVoiceReason: 'Not checked yet.',
+    lastSpokenSpeaker: null,
+    lastSpokenFormat: null,
+    lastAudioDurationMs: null,
+    queueLength: 0,
+  };
+
+  constructor() {
+    this.bindGestureUnlockListeners();
+    this.refreshInventoryDiagnostics();
+  }
+
+  private bindGestureUnlockListeners(): void {
+    if (this.gestureListenersBound || typeof window === 'undefined') return;
+    this.gestureListenersBound = true;
+    const onGesture = () => {
+      this.unlock();
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('touchstart', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+  }
+
+  subscribeDiagnostics(listener: DiagnosticsListener): () => void {
+    this.diagnosticsListeners.add(listener);
+    this.refreshInventoryDiagnostics();
+    void this.refreshCacheCount();
+    listener({ ...this.diagnostics });
+    return () => {
+      this.diagnosticsListeners.delete(listener);
+    };
+  }
+
+  getDiagnostics(): VoiceDiagnosticsSnapshot {
+    this.refreshInventoryDiagnostics();
+    return { ...this.diagnostics };
+  }
+
+  async refreshCacheCount(): Promise<number> {
+    try {
+      const count = await SaveService.countCachedTtsAudio();
+      this.cachedCount = count;
+      this.refreshInventoryDiagnostics();
+      return count;
+    } catch {
+      return this.cachedCount;
+    }
+  }
+
+  private refreshInventoryDiagnostics(): void {
+    const inv = BrowserSpeechProvider.getInventory();
+    const ctxState: VoiceAudioContextState = !this.audioCtx
+      ? typeof window !== 'undefined' &&
+        (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+        ? 'uninitialized'
+        : 'unsupported'
+      : (this.audioCtx.state as VoiceAudioContextState);
+
+    const offlineReady = inv.offlineVoices > 0 || this.cachedCount > 0;
+    const offlineReason =
+      inv.offlineVoices > 0 && this.cachedCount > 0
+        ? `${inv.offlineVoices} local OS voice(s) + ${this.cachedCount} cached clip(s)`
+        : inv.offlineVoices > 0
+        ? `${inv.offlineVoices} local OS voice(s) available`
+        : this.cachedCount > 0
+        ? `${this.cachedCount} cached clip(s) (no offline OS voices reported)`
+        : inv.supported
+        ? 'No offline OS voices or cached clips found yet'
+        : 'Browser speech synthesis unavailable';
+
+    this.diagnostics = {
+      ...this.diagnostics,
+      speechSynthesisSupported: inv.supported,
+      browserVoicesCount: inv.totalVoices,
+      offlineBrowserVoicesCount: inv.offlineVoices,
+      audioContextState: ctxState,
+      audioUnlocked: ctxState === 'running',
+      cachedClipCount: this.cachedCount,
+      offlineVoiceReady: offlineReady,
+      offlineVoiceReason: offlineReason,
+      queueLength: this.queue.length,
+    };
+  }
+
+  private emitDiagnostics(patch?: Partial<VoiceDiagnosticsSnapshot>): void {
+    if (patch) {
+      this.diagnostics = { ...this.diagnostics, ...patch };
+    }
+    this.refreshInventoryDiagnostics();
+    const snap = { ...this.diagnostics };
+    for (const cb of this.diagnosticsListeners) {
+      cb(snap);
+    }
+  }
+
+  unlock(): void {
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          this.emitDiagnostics();
+        })
+        .catch(() => {
+          this.emitDiagnostics();
+        });
+    } else {
+      this.emitDiagnostics();
+    }
+  }
 
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
     if (this.gainNode) this.gainNode.gain.value = this.volume;
+    if (this.activeAudioEl) this.activeAudioEl.volume = this.volume;
   }
 
   setOnSpeakingChange(cb: ((speaking: boolean) => void) | null): void {
     this.onSpeakingChange = cb;
   }
 
+  isSpeaking(): boolean {
+    return (this.isPlayingAudio || this.cadenceDuration > 0) && !this.isPaused;
+  }
+
+  isPausedState(): boolean {
+    return this.isPaused;
+  }
+
   private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
     if (this.audioCtx) {
-      if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume().catch(() => {});
+      }
       return this.audioCtx;
     }
     try {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
       this.audioCtx = new Ctx();
       this.analyser = this.audioCtx.createAnalyser();
@@ -50,15 +210,78 @@ class VoiceServiceImpl {
       this.gainNode.gain.value = this.volume;
       this.analyser.connect(this.gainNode);
       this.gainNode.connect(this.audioCtx.destination);
+      this.audioCtx.onstatechange = () => {
+        this.emitDiagnostics();
+      };
       return this.audioCtx;
-    } catch {
+    } catch (err) {
+      this.emitDiagnostics({
+        lastError: err instanceof Error ? err.message : 'AudioContext initialization failed.',
+      });
       return null;
     }
   }
 
+  private releaseActiveAudioResources(): void {
+    if (this.activeSource) {
+      try {
+        this.activeSource.onended = null;
+        this.activeSource.stop();
+        this.activeSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activeSource = null;
+    }
+    if (this.activeAudioEl) {
+      try {
+        this.activeAudioEl.onended = null;
+        this.activeAudioEl.onerror = null;
+        this.activeAudioEl.pause();
+        this.activeAudioEl.removeAttribute('src');
+        this.activeAudioEl.load();
+      } catch {
+        // ignore
+      }
+      this.activeAudioEl = null;
+    }
+    if (this.activeObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.activeObjectUrl);
+      } catch {
+        // ignore
+      }
+      this.activeObjectUrl = null;
+    }
+    BrowserSpeechProvider.stop();
+    this.activeAudioBuffer = null;
+    this.activeStartOffsetSec = 0;
+    this.activePlaybackType = 'none';
+  }
+
   stop(): void {
     this.requestSeq += 1;
-    if (this.activeSource) {
+    this.queue = [];
+    this.processingQueue = false;
+    this.releaseActiveAudioResources();
+    this.isPlayingAudio = false;
+    this.isPaused = false;
+    this.cadenceDuration = 0;
+    this.cadenceTimer = 0;
+    this.onSpeakingChange?.(false);
+    this.emitDiagnostics({
+      playbackStatus: this.diagnostics.playbackStatus === 'error' ? 'error' : 'idle',
+      queueLength: 0,
+    });
+  }
+
+  pause(): void {
+    if (this.isPaused || (!this.isPlayingAudio && this.cadenceDuration <= 0)) return;
+    this.isPaused = true;
+
+    if (this.activePlaybackType === 'webaudio' && this.audioCtx && this.activeSource && this.activeAudioBuffer) {
+      const elapsed = Math.max(0, this.audioCtx.currentTime - this.activeStartedAtCtxTime);
+      this.activeStartOffsetSec = Math.min(this.activeAudioBuffer.duration, this.activeStartOffsetSec + elapsed);
       try {
         this.activeSource.onended = null;
         this.activeSource.stop();
@@ -66,29 +289,83 @@ class VoiceServiceImpl {
         // ignore
       }
       this.activeSource = null;
+    } else if (this.activePlaybackType === 'htmlaudio' && this.activeAudioEl) {
+      try {
+        this.activeAudioEl.pause();
+      } catch {
+        // ignore
+      }
+    } else if (this.activePlaybackType === 'browser-tts') {
+      BrowserSpeechProvider.pause();
     }
-    this.isPlayingAudio = false;
-    this.cadenceDuration = 0;
-    this.cadenceTimer = 0;
+
     this.onSpeakingChange?.(false);
+    this.emitDiagnostics({ playbackStatus: 'paused' });
+  }
+
+  resume(): void {
+    if (!this.isPaused) return;
+    this.isPaused = false;
+
+    if (this.activePlaybackType === 'webaudio' && this.audioCtx && this.analyser && this.activeAudioBuffer) {
+      if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
+      const remaining = Math.max(0.05, this.activeAudioBuffer.duration - this.activeStartOffsetSec);
+      const src = this.audioCtx.createBufferSource();
+      src.buffer = this.activeAudioBuffer;
+      src.connect(this.analyser);
+      const seq = this.activeExpectedSeq;
+      this.activeSource = src;
+      this.activeStartedAtCtxTime = this.audioCtx.currentTime;
+      src.onended = () => {
+        if (this.activeSource === src && seq === this.requestSeq) {
+          this.handlePlaybackFinished();
+        }
+      };
+      src.start(0, this.activeStartOffsetSec, remaining);
+    } else if (this.activePlaybackType === 'htmlaudio' && this.activeAudioEl) {
+      void this.activeAudioEl.play().catch(() => {});
+    } else if (this.activePlaybackType === 'browser-tts') {
+      BrowserSpeechProvider.resume();
+    }
+
+    this.onSpeakingChange?.(true);
+    this.emitDiagnostics({ playbackStatus: 'playing' });
+  }
+
+  private handlePlaybackFinished(): void {
+    this.releaseActiveAudioResources();
+    this.isPlayingAudio = false;
+    this.isPaused = false;
+    this.onSpeakingChange?.(false);
+    this.emitDiagnostics({ playbackStatus: 'completed' });
+  }
+
+  private beginFallbackCadence(text: string): void {
+    this.releaseActiveAudioResources();
+    this.isPlayingAudio = false;
+    this.isPaused = false;
+    const words = Math.max(3, text.trim().split(/\s+/).length);
+    this.cadenceDuration = Math.min(7.5, Math.max(1.2, words * 0.28));
+    this.cadenceTimer = 0;
+    this.activePlaybackType = 'cadence';
+    this.onSpeakingChange?.(true);
+    this.emitDiagnostics({
+      activeProvider: 'subtitle-fallback',
+      playbackStatus: 'completed',
+    });
   }
 
   /**
-   * Starts a visual-only speech lip-sync cadence for offline predefined dialogue lines.
+   * Starts a visual-only speech lip-sync cadence ONLY when all real voice paths fail or voice is muted.
    */
   startOfflineCadence(text: string): void {
     this.stop();
-    const words = Math.max(3, text.trim().split(/\s+/).length);
-    this.cadenceDuration = Math.min(6.5, Math.max(1.2, words * 0.24));
-    this.cadenceTimer = 0;
-    this.onSpeakingChange?.(true);
+    this.beginFallbackCadence(text);
   }
 
-  /**
-   * Called each frame by GameEngine to drive the speaking NPC's jaw lip-sync (0..1).
-   */
   sampleAmplitude(dt: number): number {
-    if (this.isPlayingAudio && this.analyser && this.freqData) {
+    if (this.isPaused) return 0;
+    if (this.isPlayingAudio && this.activePlaybackType === 'webaudio' && this.analyser && this.freqData) {
       this.analyser.getByteTimeDomainData(this.freqData);
       let sum = 0;
       for (let i = 0; i < this.freqData.length; i++) {
@@ -96,12 +373,18 @@ class VoiceServiceImpl {
         sum += norm * norm;
       }
       const rms = Math.sqrt(sum / this.freqData.length);
-      return Math.min(1, rms * 5.4);
+      return Math.min(1, rms * 5.6);
+    }
+    if (this.isPlayingAudio && (this.activePlaybackType === 'browser-tts' || this.activePlaybackType === 'htmlaudio')) {
+      const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
+      const syll = Math.abs(Math.sin(t * 15.2)) * (0.45 + 0.55 * Math.sin(t * 4.7));
+      return Math.max(0.18, Math.min(0.88, syll));
     }
     if (this.cadenceDuration > 0) {
       this.cadenceTimer += dt;
       if (this.cadenceTimer >= this.cadenceDuration) {
         this.cadenceDuration = 0;
+        this.activePlaybackType = 'none';
         this.onSpeakingChange?.(false);
         return 0;
       }
@@ -113,173 +396,575 @@ class VoiceServiceImpl {
     return 0;
   }
 
-  private async playBase64Wav(base64Wav: string, expectedSeq: number): Promise<boolean> {
+  private async playAudioPayload(
+    base64Audio: string,
+    expectedSeq: number,
+    mimeType = 'audio/wav',
+    sampleRate = 24000,
+    channels = 1,
+    onCompleted?: () => void
+  ): Promise<{ ok: boolean; durationMs: number; formatNote: string; error?: string }> {
     const ctx = this.ensureContext();
-    if (!ctx || !this.analyser) return false;
-    try {
-      if (ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
+    if (ctx && ctx.state === 'suspended') {
+      try {
+        await Promise.race([
+          ctx.resume(),
+          new Promise<void>((r) => window.setTimeout(r, 250)),
+        ]);
+      } catch {
+        // continue; HTMLAudio fallback will still try if AudioContext stays suspended
       }
-      const bin = atob(base64Wav);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const audioBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
-      if (expectedSeq !== this.requestSeq) return false;
-
-      if (this.activeSource) {
-        try {
-          this.activeSource.onended = null;
-          this.activeSource.stop();
-        } catch {
-          // ignore
-        }
-        this.activeSource = null;
-      }
-      this.cadenceDuration = 0;
-      this.cadenceTimer = 0;
-
-      const src = ctx.createBufferSource();
-      src.buffer = audioBuffer;
-      src.connect(this.analyser);
-      this.activeSource = src;
-      this.isPlayingAudio = true;
-      this.onSpeakingChange?.(true);
-      src.onended = () => {
-        if (this.activeSource === src) {
-          this.activeSource = null;
-          this.isPlayingAudio = false;
-          this.onSpeakingChange?.(false);
-        }
-      };
-      src.start(0);
-      return true;
-    } catch {
-      return false;
     }
+
+    this.emitDiagnostics({ decodingStatus: 'decoding' });
+
+    let decoded;
+    try {
+      decoded = await decodeAudioForPlayback(ctx, base64Audio, mimeType, sampleRate, channels);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Audio decoding failed.';
+      this.emitDiagnostics({ decodingStatus: 'error', lastError: msg });
+      return { ok: false, durationMs: 0, formatNote: 'decode-error', error: msg };
+    }
+
+    if (expectedSeq !== this.requestSeq) {
+      return { ok: false, durationMs: 0, formatNote: 'canceled' };
+    }
+
+    this.emitDiagnostics({
+      decodingStatus: 'decoded',
+      lastSpokenFormat: decoded.formatDescription,
+      lastAudioDurationMs: decoded.durationMs,
+    });
+
+    // Primary path: Web Audio API when AudioContext is running and AudioBuffer decoded
+    if (ctx && ctx.state === 'running' && this.analyser && decoded.audioBuffer) {
+      try {
+        this.releaseActiveAudioResources();
+        this.cadenceDuration = 0;
+        this.cadenceTimer = 0;
+
+        const src = ctx.createBufferSource();
+        src.buffer = decoded.audioBuffer;
+        src.connect(this.analyser);
+        this.activeSource = src;
+        this.activeAudioBuffer = decoded.audioBuffer;
+        this.activeStartOffsetSec = 0;
+        this.activeStartedAtCtxTime = ctx.currentTime;
+        this.activeExpectedSeq = expectedSeq;
+        this.activePlaybackType = 'webaudio';
+        this.isPlayingAudio = true;
+        this.isPaused = false;
+        this.onSpeakingChange?.(true);
+        this.emitDiagnostics({ playbackStatus: 'playing', lastError: null });
+
+        src.onended = () => {
+          if (this.activeSource === src && expectedSeq === this.requestSeq) {
+            this.handlePlaybackFinished();
+            onCompleted?.();
+          }
+        };
+        src.start(0);
+        return {
+          ok: true,
+          durationMs: decoded.durationMs,
+          formatNote: decoded.formatDescription,
+        };
+      } catch (err) {
+        // Fall through to HTMLAudioElement fallback below
+        const msg = err instanceof Error ? err.message : 'WebAudio start failed';
+        this.emitDiagnostics({ lastError: msg });
+      }
+    }
+
+    // Fallback path: HTMLAudioElement with verified WAV Blob + guaranteed URL cleanup
+    if (typeof Audio !== 'undefined' && typeof URL !== 'undefined') {
+      try {
+        this.releaseActiveAudioResources();
+        this.cadenceDuration = 0;
+        this.cadenceTimer = 0;
+
+        const blobBytes = new Uint8Array(decoded.wavBytes);
+        const blob = new Blob([blobBytes], { type: decoded.mimeType || 'audio/wav' });
+        const objectUrl = URL.createObjectURL(blob);
+        const el = new Audio(objectUrl);
+        el.volume = this.volume;
+        el.preload = 'auto';
+
+        this.activeAudioEl = el;
+        this.activeObjectUrl = objectUrl;
+        this.activePlaybackType = 'htmlaudio';
+        this.activeExpectedSeq = expectedSeq;
+
+        el.onended = () => {
+          if (this.activeAudioEl === el && expectedSeq === this.requestSeq) {
+            this.handlePlaybackFinished();
+            onCompleted?.();
+          }
+        };
+        el.onerror = () => {
+          if (this.activeAudioEl === el && expectedSeq === this.requestSeq) {
+            const mediaErr = el.error?.message || `HTMLAudio media error code ${el.error?.code ?? 'unknown'}`;
+            this.releaseActiveAudioResources();
+            this.isPlayingAudio = false;
+            this.onSpeakingChange?.(false);
+            this.emitDiagnostics({ playbackStatus: 'error', lastError: mediaErr });
+            onCompleted?.();
+          }
+        };
+
+        await el.play();
+        if (expectedSeq !== this.requestSeq) {
+          this.releaseActiveAudioResources();
+          return { ok: false, durationMs: 0, formatNote: 'canceled' };
+        }
+        this.isPlayingAudio = true;
+        this.isPaused = false;
+        this.onSpeakingChange?.(true);
+        this.emitDiagnostics({ playbackStatus: 'playing', lastError: null });
+        return {
+          ok: true,
+          durationMs: decoded.durationMs,
+          formatNote: decoded.formatDescription,
+        };
+      } catch (err) {
+        this.releaseActiveAudioResources();
+        const msg =
+          err instanceof Error
+            ? `Playback blocked or failed (${err.message}). Tap screen once to unlock audio.`
+            : 'HTMLAudio playback failed.';
+        this.emitDiagnostics({ playbackStatus: 'error', lastError: msg });
+        return { ok: false, durationMs: 0, formatNote: decoded.formatDescription, error: msg };
+      }
+    }
+
+    const noAudioMsg =
+      ctx && ctx.state === 'suspended'
+        ? 'AudioContext is suspended waiting for a user tap/gesture.'
+        : 'No WebAudio or HTMLAudio output available in this environment.';
+    this.emitDiagnostics({ playbackStatus: 'error', lastError: noAudioMsg });
+    return { ok: false, durationMs: 0, formatNote: decoded.formatDescription, error: noAudioMsg };
+  }
+
+  enqueueSpeak(request: VoiceSpeakRequest): void {
+    this.queue.push(request);
+    this.emitDiagnostics();
+    if (!this.processingQueue) {
+      void this.drainQueue();
+    }
+  }
+
+  private async drainQueue(): Promise<void> {
+    if (this.processingQueue) return;
+    this.processingQueue = true;
+    try {
+      while (this.queue.length > 0) {
+        const next = this.queue.shift()!;
+        this.emitDiagnostics();
+        await new Promise<void>((resolve) => {
+          void this.executeSpeakRequest(next, () => resolve());
+        });
+      }
+    } finally {
+      this.processingQueue = false;
+      this.emitDiagnostics();
+    }
+  }
+
+  async replayLast(): Promise<VoicePlaybackResult> {
+    if (!this.lastSpeakRequest) {
+      return {
+        played: false,
+        source: 'subtitle-fallback',
+        legacySource: 'offline-cadence',
+        error: 'Nothing spoken yet to replay.',
+      };
+    }
+    return this.speakWithOptions(this.lastSpeakRequest);
   }
 
   async speak(
     npcId: string,
     text: string,
     allowNetwork: boolean,
-    npcMeta?: {
-      name: string;
-      archetype: string;
-      occupation: string;
-      districtName: string;
-      personality: string;
-      voiceName: string;
-      speechStyle: string;
-    }
+    npcMeta?: VoiceSpeakMeta,
+    extra?: { mode?: VoicePlaybackMode; onStart?: (provider: VoiceProviderKind) => void; onEnd?: (res: VoicePlaybackResult) => void }
   ): Promise<VoicePlaybackResult> {
-    const clean = text.trim().slice(0, 400);
-    if (!clean) return { played: false, source: 'offline-cadence' };
+    return this.speakWithOptions({
+      speakerId: npcId,
+      text,
+      allowNetwork,
+      mode: extra?.mode,
+      meta: npcMeta,
+      onStart: extra?.onStart,
+      onEnd: extra?.onEnd,
+    });
+  }
+
+  async speakWithOptions(request: VoiceSpeakRequest): Promise<VoicePlaybackResult> {
     this.stop();
+    return this.executeSpeakRequest(request);
+  }
+
+  private async executeSpeakRequest(
+    request: VoiceSpeakRequest,
+    queueDone?: () => void
+  ): Promise<VoicePlaybackResult> {
+    const clean = request.text.trim().slice(0, 400);
+    if (!clean) {
+      const emptyRes: VoicePlaybackResult = {
+        played: false,
+        source: 'subtitle-fallback',
+        legacySource: 'offline-cadence',
+      };
+      request.onEnd?.(emptyRes);
+      queueDone?.();
+      return emptyRes;
+    }
+
+    this.lastSpeakRequest = request;
     const seq = this.requestSeq;
-    const cacheKey = `${npcId}:${clean}`;
+    const profile = resolveCharacterVoiceProfile(
+      request.speakerId,
+      request.meta,
+      request.meta?.language && request.meta.language !== 'auto' ? request.meta.language : undefined
+    );
+    const cacheKey = `${request.speakerId}:${clean}`;
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    const localOnlyMode = request.mode === 'local-only' || !request.allowNetwork;
+    let completionNotified = false;
+    const finishOnce = (res: VoicePlaybackResult) => {
+      if (completionNotified) return;
+      completionNotified = true;
+      request.onEnd?.(res);
+      queueDone?.();
+    };
 
-    // 1. Check IndexedDB cached WAV first (works offline too!)
-    const cached = await SaveService.getCachedTtsAudio(cacheKey);
-    if (seq !== this.requestSeq) return { played: false, source: 'offline-cadence' };
-    if (cached) {
-      const ok = await this.playBase64Wav(cached, seq);
-      if (ok) return { played: true, source: 'cache' };
-      if (seq !== this.requestSeq) return { played: false, source: 'offline-cadence' };
-    }
+    this.emitDiagnostics({
+      lastSpokenSpeaker: profile.displayName,
+      generationStatus: 'idle',
+      decodingStatus: 'idle',
+      lastError: null,
+    });
 
-    // 2. If offline or offline mode enabled, drive lip-sync cadence gracefully
-    if (!allowNetwork || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-      this.startOfflineCadence(clean);
-      return { played: false, source: 'offline-cadence' };
-    }
-
-    // 3. Skip redundant network calls while server TTS quota cooldown is active
-    const now = Date.now();
-    if (now < this.quotaCooldownUntilMs) {
-      const remainingSec = Math.max(1, Math.ceil((this.quotaCooldownUntilMs - now) / 1000));
-      this.startOfflineCadence(clean);
-      return {
+    if (this.volume <= 0.01) {
+      this.beginFallbackCadence(clean);
+      const mutedRes: VoicePlaybackResult = {
         played: false,
-        source: 'offline-cadence',
-        code: 'QUOTA_EXHAUSTED',
-        retryAfterSeconds: remainingSec,
-        error:
-          this.lastQuotaError ||
-          'Daily Gemini voice quota reached on the free tier. Using subtitles for now.',
+        source: 'subtitle-fallback',
+        legacySource: 'offline-cadence',
+        error: 'Voice volume is muted (subtitles active).',
       };
-    }
-
-    // 4. Request unary WAV from secure server-side Gemini TTS endpoint
-    try {
-      const res = await fetch('/api/npc/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ npcId, text: clean, npcMeta }),
+      this.emitDiagnostics({
+        activeProvider: 'subtitle-fallback',
+        generationStatus: 'skipped',
+        lastError: mutedRes.error || null,
       });
-      if (seq !== this.requestSeq) return { played: false, source: 'offline-cadence' };
-      const data = (await res.json().catch(() => ({}))) as {
-        audioBase64?: string;
-        error?: string;
-        code?: string;
-        retryAfterSeconds?: number;
-      };
-      if (seq !== this.requestSeq) return { played: false, source: 'offline-cadence' };
-      if (!res.ok || !data.audioBase64) {
-        this.startOfflineCadence(clean);
-        if (res.status === 429 || data.code === 'QUOTA_EXHAUSTED') {
-          const headerRetry = Number(res.headers.get('Retry-After'));
-          const rawRetry =
-            typeof data.retryAfterSeconds === 'number' && Number.isFinite(data.retryAfterSeconds)
-              ? data.retryAfterSeconds
-              : Number.isFinite(headerRetry) && headerRetry > 0
-              ? headerRetry
-              : 300;
-          const cooldownSec = Math.max(30, Math.min(1800, Math.ceil(rawRetry)));
-          this.quotaCooldownUntilMs = Date.now() + cooldownSec * 1000;
-          this.lastQuotaError =
-            data.error ||
-            'Daily Gemini voice quota reached on the free tier. Using subtitles for now.';
-          return {
-            played: false,
-            source: 'offline-cadence',
-            code: 'QUOTA_EXHAUSTED',
-            retryAfterSeconds: cooldownSec,
-            error: this.lastQuotaError,
-          };
-        }
-        const code: VoiceErrorCode =
-          data.code === 'NO_API_KEY'
-            ? 'NO_API_KEY'
-            : data.code === 'AUTH_ERROR'
-            ? 'AUTH_ERROR'
-            : 'ERROR';
-        return {
-          played: false,
-          source: 'offline-cadence',
-          code,
-          error: data.error || `Voice service unavailable (HTTP ${res.status}).`,
-        };
-      }
-      // Clear any stale quota cooldown on successful generation
-      this.quotaCooldownUntilMs = 0;
-      this.lastQuotaError = null;
-      // Cache for instant replay & offline support
-      void SaveService.cacheTtsAudio(cacheKey, data.audioBase64);
-      const ok = await this.playBase64Wav(data.audioBase64, seq);
-      if (ok) return { played: true, source: 'gemini' };
-      if (seq !== this.requestSeq) return { played: false, source: 'offline-cadence' };
-      this.startOfflineCadence(clean);
-      return { played: false, source: 'offline-cadence' };
-    } catch {
-      if (seq !== this.requestSeq) return { played: false, source: 'offline-cadence' };
-      this.startOfflineCadence(clean);
-      return {
-        played: false,
-        source: 'offline-cadence',
-        code: 'ERROR',
-        error: 'Voice network unreachable.',
-      };
+      finishOnce(mutedRes);
+      return mutedRes;
     }
+
+    // 1. Check IndexedDB cached audio first (100% offline-capable & preserves voice identity)
+    const cached = await SaveService.getCachedTtsAudio(cacheKey);
+    if (seq !== this.requestSeq) {
+      const canceled: VoicePlaybackResult = { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
+      queueDone?.();
+      return canceled;
+    }
+    if (cached) {
+      let cachedResult: VoicePlaybackResult | null = null;
+      const playRes = await this.playAudioPayload(cached, seq, 'audio/wav', 24000, 1, () => {
+        if (cachedResult) finishOnce(cachedResult);
+      });
+      if (playRes.ok) {
+        cachedResult = {
+          played: true,
+          source: 'cache',
+          legacySource: 'cache',
+          durationMs: playRes.durationMs,
+          formatNote: playRes.formatNote,
+        };
+        this.emitDiagnostics({
+          activeProvider: 'cache',
+          generationStatus: 'ready',
+        });
+        request.onStart?.('cache');
+        return cachedResult;
+      }
+      if (seq !== this.requestSeq) {
+        queueDone?.();
+        return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
+      }
+    }
+
+    // 2. If cloud TTS is allowed & online & not in quota cooldown, request /api/npc/tts
+    let cloudFailureReason: string | null = null;
+    let cloudCode: VoiceErrorCode | undefined;
+    let cloudRetryAfter: number | undefined;
+
+    if (!localOnlyMode && isOnline) {
+      const now = Date.now();
+      if (now < this.quotaCooldownUntilMs) {
+        cloudRetryAfter = Math.max(1, Math.ceil((this.quotaCooldownUntilMs - now) / 1000));
+        cloudCode = 'QUOTA_EXHAUSTED';
+        cloudFailureReason =
+          this.lastQuotaError || 'Gemini voice quota cooldown active — falling back to device speech.';
+        this.emitDiagnostics({ generationStatus: 'skipped', lastError: cloudFailureReason });
+      } else {
+        try {
+          this.emitDiagnostics({ generationStatus: 'generating' });
+          const res = await fetch('/api/npc/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              npcId: request.speakerId,
+              text: clean,
+              npcMeta: {
+                name: profile.displayName,
+                voiceName: profile.voiceName,
+                speechStyle: profile.speechStyle,
+                ...(request.meta || {}),
+              },
+            }),
+          });
+          if (seq !== this.requestSeq) {
+            queueDone?.();
+            return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
+          }
+          const data = (await res.json().catch(() => ({}))) as {
+            audioBase64?: string;
+            mimeType?: string;
+            sampleRate?: number;
+            channels?: number;
+            error?: string;
+            code?: string;
+            retryAfterSeconds?: number;
+          };
+
+          if (!res.ok || !data.audioBase64) {
+            if (res.status === 429 || data.code === 'QUOTA_EXHAUSTED') {
+              const headerRetry = Number(res.headers.get('Retry-After'));
+              const rawRetry =
+                typeof data.retryAfterSeconds === 'number' && Number.isFinite(data.retryAfterSeconds)
+                  ? data.retryAfterSeconds
+                  : Number.isFinite(headerRetry) && headerRetry > 0
+                  ? headerRetry
+                  : 300;
+              cloudRetryAfter = Math.max(30, Math.min(1800, Math.ceil(rawRetry)));
+              this.quotaCooldownUntilMs = Date.now() + cloudRetryAfter * 1000;
+              this.lastQuotaError = data.error || 'Gemini voice quota reached.';
+              cloudCode = 'QUOTA_EXHAUSTED';
+              cloudFailureReason = this.lastQuotaError;
+            } else {
+              cloudCode =
+                data.code === 'NO_API_KEY'
+                  ? 'NO_API_KEY'
+                  : data.code === 'AUTH_ERROR'
+                  ? 'AUTH_ERROR'
+                  : 'ERROR';
+              cloudFailureReason = data.error || `Cloud TTS unavailable (HTTP ${res.status}).`;
+            }
+            this.emitDiagnostics({ generationStatus: 'error', lastError: cloudFailureReason });
+          } else {
+            this.quotaCooldownUntilMs = 0;
+            this.lastQuotaError = null;
+            this.emitDiagnostics({ generationStatus: 'ready' });
+            void SaveService.cacheTtsAudio(cacheKey, data.audioBase64).then(() => {
+              void this.refreshCacheCount();
+            });
+
+            let geminiResult: VoicePlaybackResult | null = null;
+            const playRes = await this.playAudioPayload(
+              data.audioBase64,
+              seq,
+              data.mimeType || 'audio/wav',
+              data.sampleRate || 24000,
+              data.channels || 1,
+              () => {
+                if (geminiResult) finishOnce(geminiResult);
+              }
+            );
+            if (playRes.ok) {
+              geminiResult = {
+                played: true,
+                source: 'gemini-cloud',
+                legacySource: 'gemini',
+                durationMs: playRes.durationMs,
+                formatNote: playRes.formatNote,
+              };
+              this.emitDiagnostics({ activeProvider: 'gemini-cloud' });
+              request.onStart?.('gemini-cloud');
+              return geminiResult;
+            }
+            cloudFailureReason = playRes.error || 'Cloud WAV playback failed on device.';
+          }
+        } catch (err) {
+          cloudCode = 'ERROR';
+          cloudFailureReason =
+            err instanceof Error ? `Cloud TTS network error: ${err.message}` : 'Voice network unreachable.';
+          this.emitDiagnostics({ generationStatus: 'error', lastError: cloudFailureReason });
+        }
+      }
+    } else if (localOnlyMode) {
+      this.emitDiagnostics({ generationStatus: 'skipped' });
+    }
+
+    if (seq !== this.requestSeq) {
+      queueDone?.();
+      return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
+    }
+
+    // 3. Provider-independent local Android/browser SpeechSynthesis (zero Gemini calls)
+    const preferOfflineBrowser = localOnlyMode || !isOnline;
+    if (BrowserSpeechProvider.isSupported()) {
+      let browserResult: VoicePlaybackResult | null = null;
+      const startRes = await BrowserSpeechProvider.speak(
+        clean,
+        profile,
+        this.volume,
+        preferOfflineBrowser,
+        {
+          onStart: () => {
+            if (seq !== this.requestSeq) return;
+            this.releasePlaybackFlagPreserveSpeech();
+            this.activePlaybackType = 'browser-tts';
+            this.isPlayingAudio = true;
+            this.isPaused = false;
+            this.onSpeakingChange?.(true);
+            this.emitDiagnostics({
+              activeProvider: 'browser-tts',
+              generationStatus: 'ready',
+              decodingStatus: 'decoded',
+              playbackStatus: 'playing',
+              lastSpokenFormat: `OS Speech (${profile.voiceName}, p=${profile.pitch.toFixed(2)})`,
+              lastError: cloudFailureReason,
+            });
+            request.onStart?.('browser-tts');
+          },
+          onEnd: () => {
+            if (seq !== this.requestSeq) return;
+            this.activePlaybackType = 'none';
+            this.isPlayingAudio = false;
+            this.isPaused = false;
+            this.onSpeakingChange?.(false);
+            this.emitDiagnostics({ playbackStatus: 'completed' });
+            if (browserResult) finishOnce(browserResult);
+          },
+          onError: (reason) => {
+            this.emitDiagnostics({ lastError: reason });
+          },
+        }
+      );
+
+      if (seq !== this.requestSeq) {
+        queueDone?.();
+        return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
+      }
+
+      if (startRes.started) {
+        browserResult = {
+          played: true,
+          source: 'browser-tts',
+          legacySource: 'offline-cadence',
+          formatNote: startRes.voiceLabel,
+          error: cloudFailureReason || undefined,
+        };
+        return browserResult;
+      }
+
+      const fallbackErr = [cloudFailureReason, startRes.error].filter(Boolean).join(' · ') ||
+        'Device speech unavailable.';
+      this.beginFallbackCadence(clean);
+      const subRes: VoicePlaybackResult = {
+        played: false,
+        source: 'subtitle-fallback',
+        legacySource: 'offline-cadence',
+        code: cloudCode || 'ERROR',
+        retryAfterSeconds: cloudRetryAfter,
+        error: fallbackErr,
+      };
+      this.emitDiagnostics({
+        activeProvider: 'subtitle-fallback',
+        playbackStatus: 'error',
+        lastError: fallbackErr,
+      });
+      finishOnce(subRes);
+      return subRes;
+    }
+
+    // 4. Silent subtitle fallback ONLY when all voice providers are unavailable/failed
+    const reason =
+      cloudFailureReason ||
+      'No browser/Android speech synthesis available and no cached audio for this line.';
+    this.beginFallbackCadence(clean);
+    const fallbackRes: VoicePlaybackResult = {
+      played: false,
+      source: 'subtitle-fallback',
+      legacySource: 'offline-cadence',
+      code: cloudCode || 'ERROR',
+      retryAfterSeconds: cloudRetryAfter,
+      error: reason,
+    };
+    this.emitDiagnostics({
+      activeProvider: 'subtitle-fallback',
+      playbackStatus: 'error',
+      lastError: reason,
+    });
+    finishOnce(fallbackRes);
+    return fallbackRes;
+  }
+
+  private releasePlaybackFlagPreserveSpeech(): void {
+    if (this.activeSource) {
+      try {
+        this.activeSource.onended = null;
+        this.activeSource.stop();
+      } catch {
+        // ignore
+      }
+      this.activeSource = null;
+    }
+    if (this.activeAudioEl) {
+      try {
+        this.activeAudioEl.pause();
+      } catch {
+        // ignore
+      }
+      this.activeAudioEl = null;
+    }
+    if (this.activeObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.activeObjectUrl);
+      } catch {
+        // ignore
+      }
+      this.activeObjectUrl = null;
+    }
+    this.cadenceDuration = 0;
+    this.cadenceTimer = 0;
+  }
+
+  /**
+   * Tests actual audible playback using a short original sentence through the voice pipeline.
+   * Never reports success unless audio playback genuinely starts.
+   */
+  async runDiagnosticsPlaybackTest(allowCloud: boolean): Promise<VoicePlaybackResult> {
+    this.unlock();
+    const testSentence =
+      'Karibu Mji Mkuu! Voice playback test from Africa Intelligence is live and clear.';
+    const res = await this.speak(
+      'malik',
+      testSentence,
+      allowCloud,
+      {
+        name: 'Malik Omondi',
+        voiceName: 'Puck',
+        language: 'en',
+        speechStyle: 'Clear East African diagnostic test voice',
+      },
+      { mode: allowCloud ? 'auto' : 'local-only' }
+    );
+    return res;
   }
 }
 

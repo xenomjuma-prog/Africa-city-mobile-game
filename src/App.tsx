@@ -551,7 +551,7 @@ export default function App() {
           state={malikSceneState}
           muted={settings.masterVolume <= 0.01 || settings.voiceVolume <= 0.01}
           onTogglePause={() => engineRef.current?.toggleMalikScenePause()}
-          onNextBeat={() => engineRef.current?.advanceMalikSceneBeat()}
+          onReplayBeat={() => engineRef.current?.replayMalikSceneBeat()}
           onChooseOption={(opt) => engineRef.current?.chooseMalikSceneOption(opt)}
           onSkip={() => engineRef.current?.skipMalikScene()}
         />

@@ -364,10 +364,86 @@ const NPC_PROFILES: Record<string, NpcServerProfile> = {
   },
 };
 
+interface CachedTtsPayload {
+  audioBase64: string;
+  mimeType: string;
+  sampleRate: number;
+  channels: number;
+}
+
 // Simple in-memory TTS cache & in-flight deduplication to conserve latency and API quota
-const ttsCache = new Map<string, string>();
-const ttsInFlight = new Map<string, Promise<string>>();
+const ttsCache = new Map<string, CachedTtsPayload>();
+const ttsInFlight = new Map<string, Promise<CachedTtsPayload>>();
 const MAX_TTS_CACHE = 80;
+
+function buildWavHeader(pcmByteLength: number, sampleRate: number, channels: number, bitsPerSample = 16): Buffer {
+  const header = Buffer.alloc(44);
+  const blockAlign = (channels * bitsPerSample) >> 3;
+  const byteRate = sampleRate * blockAlign;
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcmByteLength, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16); // PCM fmt chunk size
+  header.writeUInt16LE(1, 20); // AudioFormat = 1 (PCM)
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcmByteLength, 40);
+  return header;
+}
+
+function normalizeGeminiAudioPayload(base64Data: string, rawMimeType?: string): CachedTtsPayload {
+  const rawBytes = Buffer.from(base64Data, 'base64');
+  if (rawBytes.length < 32) {
+    throw Object.assign(new Error('Gemini TTS returned an empty audio buffer.'), { status: 502 });
+  }
+
+  // Already a valid RIFF/WAVE container
+  if (
+    rawBytes.length >= 44 &&
+    rawBytes.toString('ascii', 0, 4) === 'RIFF' &&
+    rawBytes.toString('ascii', 8, 12) === 'WAVE'
+  ) {
+    const channels = Math.max(1, Math.min(2, rawBytes.readUInt16LE(22) || 1));
+    const sampleRate = Math.max(8000, Math.min(96000, rawBytes.readUInt32LE(24) || 24000));
+    return {
+      audioBase64: rawBytes.toString('base64'),
+      mimeType: 'audio/wav',
+      sampleRate,
+      channels,
+    };
+  }
+
+  const lowerMime = (rawMimeType || '').toLowerCase();
+  if (lowerMime.includes('audio/mpeg') || lowerMime.includes('audio/mp3') || lowerMime.includes('audio/ogg') || lowerMime.includes('audio/webm')) {
+    return {
+      audioBase64: base64Data,
+      mimeType: lowerMime.split(';')[0].trim(),
+      sampleRate: 24000,
+      channels: 1,
+    };
+  }
+
+  // Raw PCM (e.g. audio/L16;codec=pcm;rate=24000): wrap in a 44-byte RIFF/WAV header
+  const rateMatch = lowerMime.match(/rate=(\d+)/);
+  const chanMatch = lowerMime.match(/channels=(\d+)/);
+  const sampleRate = rateMatch ? Math.max(8000, Math.min(96000, Number(rateMatch[1]))) : 24000;
+  const channels = chanMatch ? Math.max(1, Math.min(2, Number(chanMatch[1]))) : 1;
+  // Ensure even byte length for 16-bit PCM frames
+  const alignedPcm = rawBytes.length % 2 === 1 ? rawBytes.subarray(0, rawBytes.length - 1) : rawBytes;
+  const wavBuffer = Buffer.concat([buildWavHeader(alignedPcm.length, sampleRate, channels, 16), alignedPcm]);
+
+  return {
+    audioBase64: wavBuffer.toString('base64'),
+    mimeType: 'audio/wav',
+    sampleRate,
+    channels,
+  };
+}
 
 const VALID_VOICES = new Set<'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr'>([
   'Puck',
@@ -549,7 +625,7 @@ async function startServer() {
       const cacheKey = `${npcId}:${cleanText}`;
       const cached = ttsCache.get(cacheKey);
       if (cached) {
-        return res.json({ audioBase64: cached, mimeType: 'audio/wav', cached: true });
+        return res.json({ ...cached, cached: true });
       }
 
       const ttsAi = getTtsAi();
@@ -601,17 +677,20 @@ async function startServer() {
             },
           });
 
-          const data = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-          if (!data) {
+          const parts = response.candidates?.[0]?.content?.parts || [];
+          const audioPart = parts.find((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data.length > 0);
+          const inlineData = audioPart?.inlineData;
+          if (!inlineData?.data) {
             throw Object.assign(new Error('Gemini TTS returned no audio data.'), { status: 502 });
           }
 
+          const normalized = normalizeGeminiAudioPayload(inlineData.data, inlineData.mimeType);
           if (ttsCache.size >= MAX_TTS_CACHE) {
             const oldest = ttsCache.keys().next().value;
             if (oldest) ttsCache.delete(oldest);
           }
-          ttsCache.set(cacheKey, data);
-          return data;
+          ttsCache.set(cacheKey, normalized);
+          return normalized;
         })();
         ttsInFlight.set(cacheKey, pending);
         pending.finally(() => {
@@ -623,8 +702,8 @@ async function startServer() {
         });
       }
 
-      const base64Audio = await pending;
-      return res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
+      const payload = await pending;
+      return res.json({ ...payload, cached: false });
     } catch (err: unknown) {
       const parsed = parseGeminiError(err, 'tts');
       if (parsed.status === 429) {

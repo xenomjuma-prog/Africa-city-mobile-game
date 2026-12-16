@@ -37,4 +37,16 @@ export { WORLD_DISTRICTS, getDirectionHint } from './knowledge/WorldKnowledge';
 
 export { GeminiAdapter } from './adapters/GeminiAdapter';
 
+export * from './voice/VoiceTypes';
+export {
+  resolveCharacterVoiceProfile,
+} from './voice/VoiceProfiles';
+export {
+  decodeAudioForPlayback,
+  normalizeAudioBytes,
+  tryDecodePcm16WavToAudioBuffer,
+} from './voice/AudioBufferDecoder';
+export { BrowserSpeechProvider } from './voice/BrowserSpeechProvider';
+
 export * from './types/AFITypes';
+

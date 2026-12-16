@@ -78,12 +78,21 @@ export class AudioEngine {
   private masterVol = 0.75;
   private sfxVol = 0.8;
   private ambientVol = 0.45;
+  private voiceDucked = false;
   private currentMood: MusicMood = 'none';
   private moodTimer: number | null = null;
   private moodStep = 0;
   private nganyaMusicActive = false;
   private nganyaBeatTimer: number | null = null;
   private nganyaBeatStep = 0;
+
+  setVoiceDucking(active: boolean): void {
+    if (this.voiceDucked === active) return;
+    this.voiceDucked = active;
+    if (!this.ctx || !this.musicGain) return;
+    const scale = active ? 0.36 : 1.0;
+    this.musicGain.gain.setTargetAtTime(this.ambientVol * 0.24 * scale, this.ctx.currentTime, 0.14);
+  }
 
   unlock(): void {
     if (this.unlocked) {

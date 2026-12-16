@@ -1,6 +1,7 @@
 import React from 'react';
 import { Activity, X } from 'lucide-react';
 import type { HudSnapshot } from '../../game/types';
+import { AfiVoiceDiagnosticsCard } from './AfiVoiceDiagnosticsCard';
 
 interface EngineDiagnosticsPanelProps {
   hud: HudSnapshot;
@@ -23,7 +24,7 @@ export const EngineDiagnosticsPanel: React.FC<EngineDiagnosticsPanelProps> = ({ 
   return (
     <aside
       aria-label="Engine Diagnostics Overlay"
-      className="pointer-events-auto fixed bottom-3 left-3 z-40 w-[404px] max-w-[calc(100vw-24px)] rounded-lg border border-white/15 bg-[#0d1117]/95 text-[11px] text-white/90 shadow-2xl select-none"
+      className="pointer-events-auto fixed bottom-3 left-3 z-40 w-[404px] max-w-[calc(100vw-24px)] max-h-[82vh] overflow-y-auto custom-scroll rounded-lg border border-white/15 bg-[#0d1117]/95 text-[11px] text-white/90 shadow-2xl select-none"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
@@ -209,6 +210,8 @@ export const EngineDiagnosticsPanel: React.FC<EngineDiagnosticsPanelProps> = ({ 
           </div>
         )}
 
+        <AfiVoiceDiagnosticsCard />
+
         {/* Explicitly labeled Estimated section */}
         <div className="border-t border-white/10 pt-2 flex items-center justify-between gap-2 text-[10px] text-white/60">
           <span className="whitespace-nowrap">Est. GPU Buffers (Geom+Tex+RT)</span>
@@ -220,3 +223,4 @@ export const EngineDiagnosticsPanel: React.FC<EngineDiagnosticsPanelProps> = ({ 
     </aside>
   );
 };
+

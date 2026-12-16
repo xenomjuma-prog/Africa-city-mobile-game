@@ -221,6 +221,7 @@ export class GameEngine {
     awaitingChoice: boolean;
     isReplay: boolean;
     voiceTriggered: boolean;
+    voiceSettled: boolean;
   } | null = null;
   private malikVoicePlaying = false;
   private pendingEndingId: EndingId | null = null;
@@ -521,7 +522,14 @@ export class GameEngine {
     this.isHidden = hidden;
     if (hidden) {
       this.clearAllInputs();
-      VoiceService.stop();
+      if (this.activeMalikScene && !this.activeMalikScene.awaitingChoice && !this.activeMalikScene.paused) {
+        this.activeMalikScene.paused = true;
+        VoiceService.pause();
+        this.emitMalikSceneState();
+      } else {
+        VoiceService.stop();
+      }
+      this.audio.setVoiceDucking(false);
       cancelAnimationFrame(this.frameId);
       clearTimeout(this.frameId);
       this.frameId = 0;
@@ -724,6 +732,7 @@ export class GameEngine {
   // --- External Touch / UI Input API ---
   unlockAudio(): void {
     this.audio.unlock();
+    VoiceService.unlock();
   }
 
   setJoystick(x: number, y: number): void {
@@ -1609,6 +1618,7 @@ export class GameEngine {
     this.cameraRig.resetCinematicShot();
     this.postPipeline.invalidateTemporalHistory();
     this.audio.unlock();
+    VoiceService.unlock();
     this.audio.setMusicMood(def.musicMood);
 
     const first = shots[0];
@@ -1623,6 +1633,9 @@ export class GameEngine {
         ? first.speakerId
         : null
     );
+    if (first) {
+      this.triggerCutsceneShotVoice(first);
+    }
 
     // Ensure district streaming covers the cutscene's camera focus immediately
     if (first?.camLook || first?.camPos) {
@@ -1641,6 +1654,35 @@ export class GameEngine {
 
     this.emitCinematic();
     this.emitHud();
+  }
+
+  private triggerCutsceneShotVoice(shot: { speakerId?: string; speaker?: string; text?: string }): void {
+    const clean = (shot.text || '').trim();
+    if (!clean) return;
+    const effectiveVol = this.settings.voiceVolume * this.settings.masterVolume;
+    VoiceService.setVolume(effectiveVol);
+    if (effectiveVol <= 0.01) {
+      VoiceService.startOfflineCadence(clean);
+      return;
+    }
+    const allowNetwork =
+      !this.settings.offlineDialogueOnly && this.settings.afiProviderMode !== 'local-only';
+    const speakerId = shot.speakerId || 'narrator';
+    VoiceService.setOnSpeakingChange((speaking) => {
+      this.audio.setVoiceDucking(speaking);
+    });
+    void VoiceService.speak(
+      speakerId,
+      clean,
+      allowNetwork,
+      {
+        name: shot.speaker || undefined,
+        language: this.settings.language,
+      },
+      {
+        mode: allowNetwork ? 'auto' : 'local-only',
+      }
+    );
   }
 
   advanceCutscene(): void {
@@ -1668,6 +1710,7 @@ export class GameEngine {
           ? shot.speakerId
           : null
       );
+      this.triggerCutsceneShotVoice(shot);
       if (shot.camLook || shot.camPos) {
         const focus = shot.camLook || shot.camPos!;
         this.streamedDistricts = [
@@ -1702,6 +1745,8 @@ export class GameEngine {
   skipCutscene(): void {
     const ac = this.activeCinematic;
     if (!ac) return;
+    VoiceService.stop();
+    this.audio.setVoiceDucking(false);
     // Never allow skipping past a required branching decision — jump straight to it!
     if (ac.cutscene.decisionId && !ac.followupLine) {
       const dec = DECISIONS[ac.cutscene.decisionId];
@@ -1791,6 +1836,7 @@ export class GameEngine {
           ? opt.followupLine.speakerId
           : null
       );
+      this.triggerCutsceneShotVoice(opt.followupLine);
       this.emitCinematic();
     }
     this.emitHud();
@@ -1811,6 +1857,9 @@ export class GameEngine {
   private finishCutscene(): void {
     const finished = this.activeCinematic?.cutscene;
     this.activeCinematic = null;
+    VoiceService.setOnSpeakingChange(null);
+    VoiceService.stop();
+    this.audio.setVoiceDucking(false);
     this.npcs.setCinematicSpeaker(null);
     this.npcs.setLipSyncAmplitude(0);
     this.npcs.setFinaleStaging(false);
@@ -2010,10 +2059,12 @@ export class GameEngine {
     this.mode = 'cinematic';
     this.clearAllInputs();
     this.audio.unlock();
+    VoiceService.unlock();
     this.audio.setMusicMood('warm');
     VoiceService.setVolume(this.settings.voiceVolume * this.settings.masterVolume);
     VoiceService.setOnSpeakingChange((speaking) => {
       this.malikVoicePlaying = speaking;
+      this.audio.setVoiceDucking(speaking);
       this.emitMalikSceneState();
     });
 
@@ -2063,6 +2114,7 @@ export class GameEngine {
       awaitingChoice: false,
       isReplay,
       voiceTriggered: false,
+      voiceSettled: false,
     };
     this.malikVoicePlaying = false;
     this.emitMalikSceneState();
@@ -2070,22 +2122,65 @@ export class GameEngine {
   }
 
   private triggerMalikBeatVoice(beat: MalikSceneBeat): void {
+    const sceneRef = this.activeMalikScene;
+    if (!sceneRef) return;
+    sceneRef.voiceSettled = false;
     const effectiveVol = this.settings.voiceVolume * this.settings.masterVolume;
     VoiceService.setVolume(effectiveVol);
     if (effectiveVol <= 0.01) {
       VoiceService.startOfflineCadence(beat.text);
+      sceneRef.voiceSettled = true;
       return;
     }
-    const allowNetwork = !this.settings.offlineDialogueOnly;
-    void VoiceService.speak(beat.speakerId, beat.text, allowNetwork);
+    const allowNetwork =
+      !this.settings.offlineDialogueOnly && this.settings.afiProviderMode !== 'local-only';
+    void VoiceService.speak(
+      beat.speakerId,
+      beat.text,
+      allowNetwork,
+      {
+        name: beat.speakerName,
+        language: this.settings.language,
+      },
+      {
+        mode: allowNetwork ? 'auto' : 'local-only',
+        onEnd: (res) => {
+          if (this.activeMalikScene === sceneRef) {
+            sceneRef.voiceSettled = true;
+            this.malikVoicePlaying = false;
+            this.audio.setVoiceDucking(false);
+            if (!res.played) {
+              this.emitMalikSceneState();
+            }
+          }
+        },
+      }
+    );
   }
 
   toggleMalikScenePause(): void {
     if (!this.activeMalikScene || this.activeMalikScene.awaitingChoice) return;
     this.activeMalikScene.paused = !this.activeMalikScene.paused;
     if (this.activeMalikScene.paused) {
-      VoiceService.stop();
+      VoiceService.pause();
+      this.audio.setVoiceDucking(false);
+    } else {
+      VoiceService.resume();
     }
+    this.emitMalikSceneState();
+  }
+
+  replayMalikSceneBeat(): void {
+    const s = this.activeMalikScene;
+    if (!s || s.awaitingChoice) return;
+    const beat = s.beats[s.beatIndex];
+    if (!beat) return;
+    s.paused = false;
+    s.pauseRemaining = 0;
+    s.beatElapsed = 0;
+    s.voiceTriggered = true;
+    s.voiceSettled = false;
+    this.triggerMalikBeatVoice(beat);
     this.emitMalikSceneState();
   }
 
@@ -2093,6 +2188,7 @@ export class GameEngine {
     const s = this.activeMalikScene;
     if (!s || s.awaitingChoice) return;
     VoiceService.stop();
+    this.audio.setVoiceDucking(false);
     this.malikVoicePlaying = false;
 
     const nextIdx = s.beatIndex + 1;
@@ -2102,6 +2198,7 @@ export class GameEngine {
       s.pauseRemaining = beat.pauseBeforeSec;
       s.beatElapsed = 0;
       s.voiceTriggered = false;
+      s.voiceSettled = false;
       this.interiors.setMalikCafeSceneState(true, false, 0, beat.expression);
       this.emitMalikSceneState();
       return;
@@ -2115,6 +2212,7 @@ export class GameEngine {
       s.pauseRemaining = b0.pauseBeforeSec;
       s.beatElapsed = 0;
       s.voiceTriggered = false;
+      s.voiceSettled = false;
       this.audio.setMusicMood('tension');
       this.interiors.setMalikCafeSceneState(true, false, 0, b0.expression);
       this.emitMalikSceneState();
@@ -2139,6 +2237,7 @@ export class GameEngine {
       s.pauseRemaining = d0.pauseBeforeSec;
       s.beatElapsed = 0;
       s.voiceTriggered = false;
+      s.voiceSettled = false;
       this.audio.setMusicMood('mystery');
       this.interiors.setMalikCafeSceneState(true, false, 0, d0.expression);
       this.emitMalikSceneState();
@@ -2164,6 +2263,7 @@ export class GameEngine {
     s.pauseRemaining = responseBeats[0].pauseBeforeSec;
     s.beatElapsed = 0;
     s.voiceTriggered = false;
+    s.voiceSettled = false;
     this.audio.playChime('objective');
     this.interiors.setMalikCafeSceneState(true, false, 0, responseBeats[0].expression);
     this.emitMalikSceneState();
@@ -2292,10 +2392,12 @@ export class GameEngine {
       beat.expression
     );
 
-    if (
-      s.beatElapsed >= beat.durationSec &&
-      (!this.malikVoicePlaying || s.beatElapsed >= beat.durationSec + 2.5)
-    ) {
+    const audioDone =
+      (s.voiceSettled && s.beatElapsed >= Math.min(2.2, beat.durationSec * 0.45)) ||
+      (!this.malikVoicePlaying && s.beatElapsed >= beat.durationSec) ||
+      s.beatElapsed >= beat.durationSec + 8.5;
+
+    if (audioDone) {
       this.advanceMalikSceneBeat();
     }
   }
@@ -3493,11 +3595,11 @@ export class GameEngine {
       const amp = VoiceService.sampleAmplitude(dt);
       this.npcs.setLipSyncAmplitude(amp);
     } else if (this.mode === 'cinematic' && this.activeCinematic && !this.activeCinematic.awaitingDecision) {
-      // Smooth procedural speech-cadence lip-sync for scripted story cutscenes (preserves TTS quota!)
-      const t = this.worldElapsedSec;
-      const cadence = Math.max(0, Math.sin(t * 14.5) * 0.55 + Math.sin(t * 23.0) * 0.35 + 0.15);
-      const pause = Math.sin(t * 2.1) > -0.65 ? 1 : 0.08;
-      this.npcs.setLipSyncAmplitude(cadence * pause * 0.85);
+      const amp = VoiceService.isSpeaking()
+        ? VoiceService.sampleAmplitude(dt)
+        : Math.max(0, Math.sin(this.worldElapsedSec * 14.5) * 0.55 + Math.sin(this.worldElapsedSec * 23.0) * 0.35 + 0.15) *
+          (Math.sin(this.worldElapsedSec * 2.1) > -0.65 ? 0.85 : 0.08);
+      this.npcs.setLipSyncAmplitude(amp);
     }
     if (simDt > 0) {
       const period = this.dayNight.getTimePeriod();
@@ -3754,7 +3856,11 @@ export class GameEngine {
         this.cameraRig.updateCinematic(dt, shot, ac.elapsedInShot, npcPos, npcYaw, this.player.position);
         if (!ac.awaitingDecision && !ac.followupLine) {
           ac.elapsedInShot += dt;
-          if (ac.elapsedInShot >= shot.durationSec) {
+          const voiceStillActive = VoiceService.isSpeaking();
+          const readyToAdvance =
+            (ac.elapsedInShot >= shot.durationSec && !voiceStillActive) ||
+            ac.elapsedInShot >= shot.durationSec + 6.5;
+          if (readyToAdvance) {
             this.advanceCutscene();
           }
         }

@@ -1,11 +1,21 @@
-import React from 'react';
-import { ChevronRight, FastForward, MessageSquare, Pause, Play, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  ChevronRight,
+  FastForward,
+  MessageSquare,
+  Pause,
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import {
   MALIK_STAGE_C_CHOICE,
   type MalikChoiceOption,
   type MalikSceneBeat,
   type MalikSceneStage,
 } from '../../game/story/MalikIndoorScene';
+import { VoiceService, type VoiceDiagnosticsSnapshot } from '../../services/VoiceService';
 
 export interface ActiveMalikSceneState {
   stage: MalikSceneStage;
@@ -22,7 +32,7 @@ interface MalikIndoorSceneOverlayProps {
   state: ActiveMalikSceneState;
   muted: boolean;
   onTogglePause: () => void;
-  onNextBeat: () => void;
+  onReplayBeat?: () => void;
   onSkip: () => void;
   onChooseOption: (option: MalikChoiceOption) => void;
 }
@@ -35,15 +45,38 @@ const STAGE_TITLES: Record<MalikSceneStage, string> = {
   stage_d: 'Part IV · A Lead in Westgate',
 };
 
+function formatSceneVoiceLabel(muted: boolean, voiceActive: boolean, diag: VoiceDiagnosticsSnapshot): string {
+  if (muted) return 'Muted · Subtitles';
+  if (diag.playbackStatus === 'paused') return 'Paused';
+  if (voiceActive || diag.playbackStatus === 'playing') {
+    if (diag.activeProvider === 'cache') return 'Voice · Cached';
+    if (diag.activeProvider === 'browser-tts') return 'Voice · Device';
+    if (diag.activeProvider === 'gemini-cloud') return 'Voice · Cloud';
+    return 'Speaking';
+  }
+  if (diag.activeProvider === 'subtitle-fallback') return 'Subtitles Only';
+  return 'Dialogue';
+}
+
 export const MalikIndoorSceneOverlay: React.FC<MalikIndoorSceneOverlayProps> = ({
   state,
   muted,
   onTogglePause,
-  onNextBeat,
+  onReplayBeat,
   onSkip,
   onChooseOption,
 }) => {
   const { stage, beat, beatIndex, totalBeatsInStage, paused, awaitingChoice, voiceActive } = state;
+  const [voiceDiag, setVoiceDiag] = useState<VoiceDiagnosticsSnapshot>(() =>
+    VoiceService.getDiagnostics()
+  );
+
+  useEffect(() => {
+    return VoiceService.subscribeDiagnostics(setVoiceDiag);
+  }, []);
+
+  const showFallbackNotice =
+    !muted && !awaitingChoice && voiceDiag.activeProvider === 'subtitle-fallback' && Boolean(voiceDiag.lastError);
 
   return (
     <div
@@ -53,7 +86,7 @@ export const MalikIndoorSceneOverlay: React.FC<MalikIndoorSceneOverlayProps> = (
     >
       {/* Top letterbox bar */}
       <div
-        className="w-full bg-[#06080c]/95 border-b border-white/10 px-4 sm:px-8 flex items-center justify-between gap-3"
+        className="w-full bg-[#06080c]/92 border-b border-white/10 px-4 sm:px-8 flex items-center justify-between gap-3"
         style={{
           paddingTop: 'max(0.65rem, env(safe-area-inset-top))',
           paddingBottom: '0.65rem',
@@ -68,7 +101,7 @@ export const MalikIndoorSceneOverlay: React.FC<MalikIndoorSceneOverlayProps> = (
               {Array.from({ length: totalBeatsInStage }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="h-[2px] w-4 sm:w-7 transition-colors"
+                  className="h-[2px] w-4 sm:w-7 transition-colors duration-300"
                   style={{
                     backgroundColor:
                       idx < beatIndex
@@ -85,12 +118,36 @@ export const MalikIndoorSceneOverlay: React.FC<MalikIndoorSceneOverlayProps> = (
 
         <div className="flex items-center gap-2 shrink-0">
           <span
-            className="hidden sm:inline-flex items-center gap-1 rounded bg-white/5 px-2.5 py-1 text-[11px] text-white/70"
-            title={muted ? 'Audio muted — subtitles active' : 'Subtitles & voice active'}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded bg-white/5 px-2.5 py-1 text-[11px] text-white/75"
+            title={voiceDiag.lastError || (muted ? 'Audio muted — subtitles active' : 'Spoken dialogue & subtitles active')}
           >
-            {muted ? <VolumeX className="h-3.5 w-3.5 text-amber-300" /> : <Volume2 className={`h-3.5 w-3.5 ${voiceActive ? 'text-emerald-400' : 'text-white/60'}`} />}
-            <span>{muted ? 'Muted · Subtitles On' : voiceActive ? 'Speaking' : 'Dialogue'}</span>
+            {muted ? (
+              <VolumeX className="h-3.5 w-3.5 text-amber-300" />
+            ) : (
+              <Volume2
+                className={`h-3.5 w-3.5 ${
+                  voiceActive || voiceDiag.playbackStatus === 'playing'
+                    ? 'text-emerald-400'
+                    : voiceDiag.activeProvider === 'subtitle-fallback'
+                    ? 'text-amber-300'
+                    : 'text-white/60'
+                }`}
+              />
+            )}
+            <span>{formatSceneVoiceLabel(muted, voiceActive, voiceDiag)}</span>
           </span>
+
+          {!awaitingChoice && onReplayBeat && (
+            <button
+              type="button"
+              onClick={onReplayBeat}
+              title="Replay current line"
+              className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-xs font-semibold text-[#f4f1ea] flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Replay</span>
+            </button>
+          )}
 
           {!awaitingChoice && (
             <button
@@ -156,49 +213,46 @@ export const MalikIndoorSceneOverlay: React.FC<MalikIndoorSceneOverlayProps> = (
         )}
       </div>
 
-      {/* Bottom Subtitle & Advance Bar (Always visible even when muted/offline) */}
+      {/* Film-style bottom-centered translucent subtitles (auto-paced with spoken dialogue) */}
       <div
-        className="w-full bg-[#06080c]/95 border-t border-white/10 px-4 sm:px-8"
+        className="w-full px-4 sm:px-8 flex flex-col items-center justify-end pointer-events-none"
         style={{
-          paddingTop: '0.85rem',
-          paddingBottom: 'max(0.9rem, env(safe-area-inset-bottom))',
+          paddingTop: '0.5rem',
+          paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))',
         }}
       >
-        <div className="max-w-4xl mx-auto flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          {awaitingChoice ? (
-            <div className="text-xs text-slate-400 tracking-wide">
-              Select a response above (or press 1–2) to ask Malik about your late father.
+        {awaitingChoice ? (
+          <div className="rounded-lg bg-[#06080c]/85 backdrop-blur-md border border-white/10 px-4 py-2 text-center text-xs text-slate-300 tracking-wide">
+            Select a response above (or press 1–2) to ask Malik about your late father.
+          </div>
+        ) : beat ? (
+          <div
+            key={beat.id}
+            className="max-w-2xl w-full rounded-xl bg-[#06080c]/88 backdrop-blur-md border border-white/10 px-5 py-3.5 text-center shadow-2xl transition-opacity duration-300"
+          >
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[11px] uppercase tracking-[0.18em]">
+              <span className="font-bold" style={{ color: beat.accentColor }}>
+                {beat.speakerName}
+              </span>
+              {beat.swahiliTag && (
+                <span className="text-teal-300/90 italic normal-case tracking-normal">
+                  · “{beat.swahiliTag}”
+                </span>
+              )}
+              {paused && <span className="text-amber-300">· Paused</span>}
             </div>
-          ) : beat ? (
-            <>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs uppercase tracking-[0.16em]">
-                  <span className="font-bold" style={{ color: beat.accentColor }}>
-                    {beat.speakerName}
-                  </span>
-                  <span className="text-slate-400">· {beat.speakerRole}</span>
-                  {beat.swahiliTag && (
-                    <span className="text-teal-300/90 italic normal-case tracking-normal">
-                      · “{beat.swahiliTag}”
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1.5 text-sm sm:text-base text-[#f8f5ec] leading-relaxed">
-                  “{beat.text}”
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onNextBeat}
-                className="min-h-[42px] px-4 py-2 rounded bg-white/12 hover:bg-white/22 text-xs font-semibold uppercase tracking-wider text-[#f8f5ec] flex items-center justify-center gap-1 shrink-0 cursor-pointer"
-              >
-                <span>Next</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </>
-          ) : null}
-        </div>
+            <p className="mt-1.5 text-sm sm:text-base font-medium text-[#f8f5ec] leading-snug line-clamp-3">
+              {beat.text}
+            </p>
+            {showFallbackNotice && (
+              <p className="mt-1.5 text-[11px] text-amber-300/85">
+                Subtitles active · {voiceDiag.lastError}
+              </p>
+            )}
+          </div>
+        ) : null}
       </div>
     </div>
   );
 };
+

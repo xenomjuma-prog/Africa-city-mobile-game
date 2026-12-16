@@ -1,6 +1,7 @@
-import React from 'react';
-import { ChevronRight, FastForward, Scale } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ChevronRight, FastForward, Scale, Volume2, VolumeX } from 'lucide-react';
 import type { ActiveCinematicState, DecisionId } from '../../game/types';
+import { VoiceService, type VoiceDiagnosticsSnapshot } from '../../services/VoiceService';
 
 interface CinematicOverlayProps {
   state: ActiveCinematicState;
@@ -19,6 +20,18 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
 }) => {
   const { cutscene, shots, shotIndex, awaitingDecision, followupLine } = state;
   const shot = shots[shotIndex] || shots[0];
+  const [voiceDiag, setVoiceDiag] = useState<VoiceDiagnosticsSnapshot>(() =>
+    VoiceService.getDiagnostics()
+  );
+
+  useEffect(() => {
+    return VoiceService.subscribeDiagnostics(setVoiceDiag);
+  }, []);
+
+  const showFallbackNotice =
+    !awaitingDecision &&
+    voiceDiag.activeProvider === 'subtitle-fallback' &&
+    Boolean(voiceDiag.lastError);
 
   return (
     <div
@@ -28,7 +41,7 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
     >
       {/* Top 2.35:1 widescreen letterbox bar */}
       <div
-        className="w-full bg-[#06080c] border-b border-white/10 px-4 sm:px-8 flex items-center justify-between"
+        className="w-full bg-[#06080c]/92 border-b border-white/10 px-4 sm:px-8 flex items-center justify-between gap-3"
         style={{
           paddingTop: 'max(0.65rem, env(safe-area-inset-top))',
           paddingBottom: '0.65rem',
@@ -42,7 +55,7 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
             {shots.map((s, idx) => (
               <div
                 key={s.id}
-                className="h-[2px] w-4 sm:w-7 transition-colors"
+                className="h-[2px] w-4 sm:w-7 transition-colors duration-300"
                 style={{
                   backgroundColor:
                     idx < shotIndex
@@ -56,16 +69,42 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
           </div>
         </div>
 
-        {!awaitingDecision && (
-          <button
-            type="button"
-            onClick={onSkip}
-            className="min-h-[40px] px-3.5 py-1.5 bg-white/10 hover:bg-white/20 active:bg-white/25 text-[#f4f1ea] text-xs font-semibold tracking-wider uppercase flex items-center gap-1.5 rounded transition-colors cursor-pointer"
-          >
-            <FastForward className="w-3.5 h-3.5" />
-            <span>{cutscene.decisionId && !followupLine ? 'Skip to Choice' : 'Skip'}</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {!awaitingDecision && (
+            <span
+              className="hidden sm:inline-flex items-center gap-1.5 rounded bg-white/5 px-2.5 py-1 text-[11px] text-white/75"
+              title={voiceDiag.lastError || 'Cinematic voice & subtitles'}
+            >
+              {voiceDiag.activeProvider === 'subtitle-fallback' ? (
+                <VolumeX className="h-3.5 w-3.5 text-amber-300" />
+              ) : (
+                <Volume2
+                  className={`h-3.5 w-3.5 ${
+                    voiceDiag.playbackStatus === 'playing' ? 'text-emerald-400' : 'text-white/60'
+                  }`}
+                />
+              )}
+              <span>
+                {voiceDiag.playbackStatus === 'playing'
+                  ? 'Speaking'
+                  : voiceDiag.activeProvider === 'subtitle-fallback'
+                  ? 'Subtitles'
+                  : 'Narration'}
+              </span>
+            </span>
+          )}
+
+          {!awaitingDecision && (
+            <button
+              type="button"
+              onClick={onSkip}
+              className="min-h-[40px] px-3.5 py-1.5 bg-white/10 hover:bg-white/20 active:bg-white/25 text-[#f4f1ea] text-xs font-semibold tracking-wider uppercase flex items-center gap-1.5 rounded transition-colors cursor-pointer"
+            >
+              <FastForward className="w-3.5 h-3.5" />
+              <span>{cutscene.decisionId && !followupLine ? 'Skip to Choice' : 'Skip'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Center widescreen viewport area: Title card OR Branching Decision panel */}
@@ -97,9 +136,7 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
                         <span className="font-mono text-[11px] text-amber-400 font-bold">
                           0{idx + 1}
                         </span>
-                        <span
-                          className="font-semibold text-sm sm:text-base text-[#f8f5ec] group-hover:text-amber-300 transition-colors"
-                        >
+                        <span className="font-semibold text-sm sm:text-base text-[#f8f5ec] group-hover:text-amber-300 transition-colors">
                           {opt.label}
                         </span>
                       </div>
@@ -124,7 +161,7 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
             </div>
           </div>
         ) : shot?.titleCard && !followupLine ? (
-          <div className="text-center max-w-2xl px-6 py-5 bg-[#06080c]/80 border border-white/15 rounded-lg shadow-2xl">
+          <div className="text-center max-w-2xl px-6 py-5 bg-[#06080c]/82 backdrop-blur-sm border border-white/15 rounded-lg shadow-2xl transition-opacity duration-300">
             <div className="text-[11px] sm:text-xs uppercase tracking-[0.3em] text-amber-400 font-semibold">
               {shot.titleCard.kicker}
             </div>
@@ -140,73 +177,76 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
         ) : null}
       </div>
 
-      {/* Bottom 2.35:1 widescreen letterbox subtitle bar */}
+      {/* Bottom 2.35:1 widescreen centered film subtitles */}
       <div
-        className="w-full bg-[#06080c] border-t border-white/10 px-4 sm:px-8"
+        className="w-full px-4 sm:px-8 flex flex-col items-center justify-end"
         style={{
-          paddingTop: '0.85rem',
-          paddingBottom: 'max(0.9rem, env(safe-area-inset-bottom))',
+          paddingTop: '0.5rem',
+          paddingBottom: 'max(1.05rem, env(safe-area-inset-bottom))',
         }}
       >
-        <div className="max-w-4xl mx-auto flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          {awaitingDecision ? (
-            <div className="text-xs text-slate-400 tracking-wide">
-              Permanent story decision · Shapes relationships, future dialogue, and the finale.
+        {awaitingDecision ? (
+          <div className="rounded-lg bg-[#06080c]/88 backdrop-blur-md border border-white/10 px-4 py-2 text-center text-xs text-slate-300 tracking-wide">
+            Permanent story decision · Shapes relationships, future dialogue, and the finale.
+          </div>
+        ) : followupLine ? (
+          <div className="max-w-2xl w-full rounded-xl bg-[#06080c]/90 backdrop-blur-md border border-white/12 px-5 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-2xl">
+            <div className="min-w-0 flex-1 text-center sm:text-left">
+              <div className="text-[11px] uppercase tracking-[0.18em] font-bold text-amber-400">
+                {followupLine.speaker}
+              </div>
+              <p className="mt-1 text-sm sm:text-base font-medium text-[#f8f5ec] leading-snug">
+                {followupLine.text}
+              </p>
             </div>
-          ) : followupLine ? (
-            <>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs uppercase tracking-[0.18em] font-bold text-amber-400">
-                  {followupLine.speaker}
-                </div>
-                <p className="mt-1 text-sm sm:text-base text-[#f8f5ec] leading-relaxed">
-                  “{followupLine.text}”
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onContinueAfterDecision}
-                className="min-h-[44px] px-5 py-2 bg-amber-500 hover:bg-amber-400 active:bg-amber-300 text-[#0b0f16] font-bold text-xs uppercase tracking-wider rounded flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+            <button
+              type="button"
+              onClick={onContinueAfterDecision}
+              className="min-h-[42px] px-5 py-2 bg-amber-500 hover:bg-amber-400 active:bg-amber-300 text-[#0b0f16] font-bold text-xs uppercase tracking-wider rounded flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <span>Continue</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        ) : shot?.text ? (
+          <div
+            key={shot.id}
+            className="max-w-2xl w-full rounded-xl bg-[#06080c]/88 backdrop-blur-md border border-white/10 px-5 py-3.5 text-center shadow-2xl transition-opacity duration-300"
+          >
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[11px] uppercase tracking-[0.18em]">
+              <span
+                className="font-bold"
+                style={{ color: shot.accentColor || '#f3b444' }}
               >
-                <span>Continue</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs uppercase tracking-[0.16em]">
-                  <span
-                    className="font-bold"
-                    style={{ color: shot?.accentColor || '#f3b444' }}
-                  >
-                    {shot?.speaker}
-                  </span>
-                  {shot?.speakerRole && (
-                    <span className="text-slate-400">· {shot.speakerRole}</span>
-                  )}
-                  {shot?.swahiliTag && (
-                    <span className="text-teal-300/90 italic normal-case tracking-normal">
-                      · “{shot.swahiliTag}”
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-sm sm:text-base text-[#f8f5ec] leading-relaxed">
-                  {shot?.text}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onAdvance}
-                className="min-h-[44px] px-4 py-2 bg-white/12 hover:bg-white/22 active:bg-white/30 text-[#f8f5ec] font-semibold text-xs uppercase tracking-wider rounded flex items-center justify-center gap-1 shrink-0 cursor-pointer"
-              >
-                <span>{shotIndex + 1 >= shots.length && cutscene.decisionId ? 'Decide' : 'Next'}</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </>
-          )}
-        </div>
+                {shot.speaker}
+              </span>
+              {shot.swahiliTag && (
+                <span className="text-teal-300/90 italic normal-case tracking-normal">
+                  · “{shot.swahiliTag}”
+                </span>
+              )}
+              {shotIndex + 1 >= shots.length && cutscene.decisionId && (
+                <button
+                  type="button"
+                  onClick={onAdvance}
+                  className="ml-2 rounded bg-amber-500/20 border border-amber-400/50 px-2.5 py-0.5 text-[10px] font-bold text-amber-300 hover:bg-amber-500/35 cursor-pointer"
+                >
+                  Decide Now
+                </button>
+              )}
+            </div>
+            <p className="mt-1.5 text-sm sm:text-base font-medium text-[#f8f5ec] leading-snug line-clamp-3">
+              {shot.text}
+            </p>
+            {showFallbackNotice && (
+              <p className="mt-1.5 text-[11px] text-amber-300/85">
+                Subtitles active · {voiceDiag.lastError}
+              </p>
+            )}
+          </div>
+        ) : null}
       </div>
     </div>
   );
 };
+
