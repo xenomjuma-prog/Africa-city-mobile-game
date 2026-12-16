@@ -21,8 +21,9 @@ export interface PwaUpdateStatus {
 export function useAppUpdate() {
   const [snap, setSnap] = useState<AppUpdateSnapshot>(() => AppUpdateService.getSnapshot());
 
-  const appVersion = '1.2.0-anr1.1';
-  const buildTimestamp = '2026-12-15 14:40';
+  const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1-anr1.1';
+  const buildTimestamp =
+    typeof __BUILD_TIMESTAMP__ !== 'undefined' ? __BUILD_TIMESTAMP__ : '2026-12-16 03:35 UTC';
 
   useEffect(() => {
     AppUpdateService.init();

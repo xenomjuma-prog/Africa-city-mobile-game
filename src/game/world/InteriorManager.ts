@@ -637,6 +637,12 @@ export class InteriorManager {
     this.malikCafeSceneState.expression = expression;
   }
 
+  triggerMalikBoothWave(): void {
+    if (this.malikCafeActor) {
+      this.malikCafeActor.rig.triggerWave();
+    }
+  }
+
   getStationCafeSeats(): {
     floorY: number;
     malikPos: { x: number; y: number; z: number; yaw: number };

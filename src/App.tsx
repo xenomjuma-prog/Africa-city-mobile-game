@@ -126,6 +126,10 @@ export default function App() {
           setHud(snapshot);
         },
         onStartDialogue: (npcId) => {
+          if (npcId === 'malik' && engineRef.current?.shouldRedirectMalikToCafe()) {
+            engineRef.current.triggerMalikCafeCue();
+            return;
+          }
           setActiveNpcId(npcId);
           setMode('dialogue');
           engineRef.current?.setMode('dialogue', npcId);

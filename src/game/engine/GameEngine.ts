@@ -224,6 +224,15 @@ export class GameEngine {
     voiceSettled: boolean;
   } | null = null;
   private malikVoicePlaying = false;
+  private malikCafeApproach: {
+    elapsed: number;
+    duration: number;
+    startX: number;
+    startZ: number;
+    targetX: number;
+    targetZ: number;
+  } | null = null;
+  private pendingStartMalikInside = false;
   private pendingEndingId: EndingId | null = null;
   private activeInterior: InteriorDoorInfo | null = null;
   private pendingEnterDoorId: InteriorDoorInfo['id'] | null = null;
@@ -1128,14 +1137,17 @@ export class GameEngine {
       this.cameraRig.snapBehind(targetPos, targetYaw, Boolean(this.activeInterior));
     }
 
-    if (mode === 'dialogue' && npcId === 'malik') {
-      const objId = this.missions.getActiveObjective()?.id;
-      if (objId === 'chron_01_meet_malik' || objId === 'chron_01_station_cafe') {
-        this.dialogueNpcId = null;
-        this.npcs.setDialogueNpc(null);
-        this.startMalikCafeScene(false);
-        return;
-      }
+    if (
+      mode === 'dialogue' &&
+      npcId === 'malik' &&
+      !this.activeInterior &&
+      this.isChroniclesPreCafeActive()
+    ) {
+      this.mode = 'playing';
+      this.dialogueNpcId = null;
+      this.npcs.setDialogueNpc(null);
+      this.triggerMalikCafeCue();
+      return;
     }
 
     if (mode === 'dialogue' && npcId) {
@@ -1236,6 +1248,15 @@ export class GameEngine {
       this.triggerAutoSave();
     }
 
+    if (door.id === 'station_cafe' && this.isChroniclesPreCafeActive()) {
+      this.missions.notifyEnteredStationCafe();
+      this.interiors.triggerMalikBoothWave();
+      this.pendingStartMalikInside = true;
+    } else {
+      this.pendingStartMalikInside = false;
+    }
+    this.syncMalikOutdoorGuideState();
+
     this.emitHud();
   }
 
@@ -1243,8 +1264,13 @@ export class GameEngine {
     const door = INTERIOR_DOORS.find((d) => d.id === interiorId);
     if (!door || this.vehicles.activeVehicle) return;
     this.clearTransitionTimer();
+    this.pendingStartMalikInside = false;
     if (immediate || !this.callbacks.onInteriorFade) {
       this.performEnterInterior(door);
+      if (this.pendingStartMalikInside) {
+        this.pendingStartMalikInside = false;
+        this.beginMalikCafeApproach(true);
+      }
       return;
     }
     this.pendingEnterDoorId = door.id;
@@ -1255,7 +1281,12 @@ export class GameEngine {
       this.performEnterInterior(door);
       this.transitionTimerId = window.setTimeout(() => {
         this.transitionTimerId = null;
-        if (!this.disposed) this.callbacks.onInteriorFade?.(false);
+        if (this.disposed) return;
+        this.callbacks.onInteriorFade?.(false);
+        if (this.pendingStartMalikInside) {
+          this.pendingStartMalikInside = false;
+          this.beginMalikCafeApproach(false);
+        }
       }, 60);
     }, 150);
   }
@@ -1383,7 +1414,8 @@ export class GameEngine {
       return true;
     }
     if (act.type === 'malik_booth') {
-      this.startMalikCafeScene(false);
+      const isReplay = !this.isChroniclesPreCafeActive();
+      this.startMalikCafeScene(isReplay);
       return true;
     }
     return false;
@@ -1415,14 +1447,18 @@ export class GameEngine {
       }
     }
 
+    if (
+      this.nearestServiceCache?.kind === 'interior' &&
+      this.nearestServiceCache.id === 'station_cafe' &&
+      !this.story.storyFlags?.malikCafeSceneCompleted
+    ) {
+      this.triggerServiceAction(this.nearestServiceCache);
+      return;
+    }
+
     if (this.nearestNpcCache) {
-      const objId = this.missions.getActiveObjective()?.id;
-      if (
-        this.nearestNpcCache.id === 'malik' &&
-        (objId === 'chron_01_meet_malik' || objId === 'chron_01_station_cafe')
-      ) {
-        this.audio.playChime('ui');
-        this.startMalikCafeScene(false);
+      if (this.nearestNpcCache.id === 'malik' && this.isChroniclesPreCafeActive()) {
+        this.triggerMalikCafeCue();
         return;
       }
       this.audio.playChime('ui');
@@ -2014,6 +2050,155 @@ export class GameEngine {
   }
 
   // --- Central Station Café Indoor Conversation with Malik ---
+  private isChroniclesPreCafeActive(): boolean {
+    if (this.story.storyFlags?.malikCafeSceneCompleted) return false;
+    const activeMission = this.missions.getActiveMission();
+    if (!activeMission || !activeMission.id.startsWith('chron_')) return false;
+    const hasAdvancedBeyondS1_02 =
+      this.missions.completedMissionIds.includes('chron_s1_02') ||
+      this.missions.completedMissionIds.includes('chron_s1_03') ||
+      this.missions.completedMissionIds.includes('chron_s1_04') ||
+      this.missions.completedMissionIds.includes('chron_s1_05');
+    return !hasAdvancedBeyondS1_02;
+  }
+
+  shouldRedirectMalikToCafe(): boolean {
+    return !this.activeInterior && this.isChroniclesPreCafeActive();
+  }
+
+  private syncMalikOutdoorGuideState(): void {
+    if (!this.isChroniclesPreCafeActive()) {
+      this.npcs.setMalikCafeGuideState('normal');
+      return;
+    }
+    const objId = this.missions.getActiveObjective()?.id;
+    if (this.activeInterior?.id === 'station_cafe') {
+      this.npcs.setMalikCafeGuideState('inside_cafe', { x: 48.6, z: 112.0 });
+    } else if (objId === 'chron_01_station_cafe') {
+      this.npcs.setMalikCafeGuideState('walk_to_door', { x: 48.6, z: 112.0 });
+    } else {
+      this.npcs.setMalikCafeGuideState('normal');
+    }
+  }
+
+  triggerMalikCafeCue(): void {
+    const objId = this.missions.getActiveObjective()?.id;
+    this.audio.playChime('ui');
+    if (objId === 'chron_01_rent_home') {
+      this.toast(
+        'Find Accommodation First',
+        'Rent a starter place in Kilimani, then join Malik inside Central Station Café.',
+        'gold'
+      );
+    } else if (objId === 'chron_01_visit_home') {
+      this.toast(
+        'Visit Your New Home',
+        'Step inside your rented apartment first, then meet Malik at Central Station Café.',
+        'gold'
+      );
+    } else if (objId === 'chron_01_meet_malik') {
+      this.missions.notifyTalkedToNpc(
+        'malik',
+        (obj) => this.handleObjectiveComplete(obj),
+        (m) => this.handleMissionComplete(m),
+        this.story.decisions
+      );
+      this.syncMalikOutdoorGuideState();
+      this.toast(
+        'Malik · Station Concourse',
+        '“Karibu, Juma! Follow me inside Central Station Café — doorway is just beside the plaza.”',
+        'gold'
+      );
+    } else {
+      this.syncMalikOutdoorGuideState();
+      this.toast(
+        'Enter Central Station Café',
+        'Step through the Central Station Café entrance doors to sit down with Malik inside.',
+        'gold'
+      );
+    }
+    this.emitHud();
+  }
+
+  private beginMalikCafeApproach(immediate: boolean): void {
+    if (!this.activeInterior || this.activeInterior.id !== 'station_cafe') return;
+    const seats = this.interiors.getStationCafeSeats();
+    if (!seats) return;
+
+    this.missions.notifyEnteredStationCafe();
+    this.syncMalikOutdoorGuideState();
+
+    if (immediate) {
+      this.startMalikCafeScene(false);
+      return;
+    }
+
+    this.dialogueNpcId = null;
+    this.npcs.setDialogueNpc(null);
+    this.mode = 'cinematic';
+    this.clearAllInputs();
+    this.audio.unlock();
+    VoiceService.unlock();
+    this.audio.setMusicMood('warm');
+    this.interiors.triggerMalikBoothWave();
+    this.interiors.setMalikCafeSceneState(true, false, 0, 'warm');
+
+    const startX = this.player.position.x;
+    const startZ = this.player.position.z;
+    const targetX = seats.jumaPos.x;
+    const targetZ = seats.jumaPos.z + 0.55;
+    this.player.yaw = Math.atan2(targetX - startX, targetZ - startZ);
+    this.player.rig.root.rotation.set(0, this.player.yaw, 0);
+
+    this.cameraRig.resetCinematicShot();
+    this.cameraRig.updateIndoorDialogueShot(
+      1,
+      'cafe_wide',
+      'malik_approach',
+      seats.jumaPos,
+      seats.malikPos,
+      seats.tablePos,
+      this.activeInterior.insideBounds
+    );
+    this.postPipeline.invalidateTemporalHistory();
+
+    this.malikCafeApproach = {
+      elapsed: 0,
+      duration: 1.25,
+      startX,
+      startZ,
+      targetX,
+      targetZ,
+    };
+    this.emitHud();
+  }
+
+  private updateMalikCafeApproach(dt: number): void {
+    const ap = this.malikCafeApproach;
+    const seats = this.interiors.getStationCafeSeats();
+    if (!ap || !seats) {
+      this.malikCafeApproach = null;
+      return;
+    }
+    ap.elapsed += dt;
+    const t = Math.min(1, ap.elapsed / ap.duration);
+    const smooth = t * t * (3 - 2 * t);
+    const px = THREE.MathUtils.lerp(ap.startX, ap.targetX, smooth);
+    const pz = THREE.MathUtils.lerp(ap.startZ, ap.targetZ, smooth);
+    this.player.position.set(px, seats.floorY, pz);
+    this.player.capturePrevState();
+    this.player.yaw = Math.atan2(seats.malikPos.x - px, seats.malikPos.z - pz);
+    this.player.rig.root.position.set(px, seats.floorY, pz);
+    this.player.rig.root.rotation.set(0, this.player.yaw, 0);
+    this.player.rig.update(dt, t < 0.92 ? 'walk' : 'idle', t < 0.92 ? 0.55 : 0, 0);
+    this.interiors.setMalikCafeSceneState(true, false, 0, 'warm');
+
+    if (t >= 1) {
+      this.malikCafeApproach = null;
+      this.startMalikCafeScene(false);
+    }
+  }
+
   private emitMalikSceneState(): void {
     if (!this.activeMalikScene) {
       this.callbacks.onMalikSceneChange?.(null);
@@ -2033,6 +2218,8 @@ export class GameEngine {
   }
 
   startMalikCafeScene(isReplay = false): void {
+    this.malikCafeApproach = null;
+    this.pendingStartMalikInside = false;
     if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
       this.exitActiveTransport(true);
     }
@@ -2068,14 +2255,10 @@ export class GameEngine {
       this.emitMalikSceneState();
     });
 
-    // Mark "Meet Malik" step cleanly while advancing to the indoor conversation
-    if (!isReplay && this.missions.getActiveObjective()?.id === 'chron_01_meet_malik') {
-      this.missions.notifyTalkedToNpc(
-        'malik',
-        () => {},
-        () => {},
-        this.story.decisions
-      );
+    // Mark "Enter Central Station Café" step cleanly while advancing to the indoor conversation
+    if (!isReplay) {
+      this.missions.notifyEnteredStationCafe();
+      this.syncMalikOutdoorGuideState();
     }
 
     this.player.teleport(seats.jumaPos.x, seats.jumaPos.z, seats.jumaPos.yaw, seats.floorY);
@@ -2317,6 +2500,7 @@ export class GameEngine {
         this.story.decisions
       );
     }
+    this.syncMalikOutdoorGuideState();
 
     this.cameraRig.snapBehind(
       this.player.position,
@@ -2335,6 +2519,7 @@ export class GameEngine {
     if (!s || !seats) return;
 
     this.player.position.set(seats.jumaPos.x, seats.floorY, seats.jumaPos.z);
+    this.player.capturePrevState();
     this.player.yaw = seats.jumaPos.yaw;
     this.player.speed = 0;
     this.player.rig.root.position.copy(this.player.position);
@@ -2433,6 +2618,8 @@ export class GameEngine {
   }
 
   startChroniclesCampaign(): void {
+    this.malikCafeApproach = null;
+    this.pendingStartMalikInside = false;
     if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
       this.exitActiveTransport(true);
     }
@@ -2447,7 +2634,14 @@ export class GameEngine {
       this.ownedNganyaMusicOn = false;
       this.audio.setNganyaMusic(false);
     }
+    if (!this.missions.completedMissionIds.includes('chron_s1_01')) {
+      this.story.storyFlags = {
+        ...(this.story.storyFlags || {}),
+        malikCafeSceneCompleted: false,
+      };
+    }
     this.selectMission('chron_s1_01', true);
+    this.syncMalikOutdoorGuideState();
     this.player.teleport(52, 104, Math.PI * 0.25, 0.14);
     this.dayNight.setTime(6.5);
     this.streamedDistricts = [
@@ -2865,6 +3059,8 @@ export class GameEngine {
       this.housingPromptTimerId = null;
     }
     this.activeMalikScene = null;
+    this.malikCafeApproach = null;
+    this.pendingStartMalikInside = false;
     this.malikVoicePlaying = false;
     VoiceService.setOnSpeakingChange(null);
     this.callbacks.onMalikSceneChange?.(null);
@@ -2960,8 +3156,14 @@ export class GameEngine {
       data.activeMissionId || 'chron_s1_01',
       data.completedMissionIds || [],
       data.missionProgress || {},
-      this.story.decisions
+      this.story.decisions,
+      {
+        malikCafeSceneCompleted: Boolean(this.story.storyFlags?.malikCafeSceneCompleted),
+        rentedHomeId: this.housing.rentedHomeId,
+        visitedHomeIds: this.housing.visitedHomeIds,
+      }
     );
+    this.syncMalikOutdoorGuideState();
     if (this.housing.rentedHomeId) {
       const rentedProp = getHousingById(this.housing.rentedHomeId);
       if (rentedProp) {
@@ -3507,7 +3709,9 @@ export class GameEngine {
     }
 
     // 4. Update player controller (skip ground walking when seated inside train/matatu/aircraft or indoor Malik booth scene)
-    if (simDt > 0 && !inTrain && !inFlight && !inMatatu && !this.activeMalikScene) {
+    if (simDt > 0 && this.malikCafeApproach) {
+      this.updateMalikCafeApproach(simDt);
+    } else if (simDt > 0 && !inTrain && !inFlight && !inMatatu && !this.activeMalikScene) {
       this.player.update(
         simDt,
         this.inputState,
@@ -3686,6 +3890,10 @@ export class GameEngine {
       this.missions.beaconGroup.visible = false;
     }
 
+    if (simDt > 0) {
+      this.syncMalikOutdoorGuideState();
+    }
+
     // 8. Proximity interaction checks (NPCs, vehicles, enterable interiors, shops, auto garage)
     if (this.mode === 'playing' && this.activeInterior) {
       this.nearestNpcCache = null;
@@ -3805,6 +4013,14 @@ export class GameEngine {
           };
         }
       }
+      if (
+        bestService?.kind === 'interior' &&
+        bestService.id === 'station_cafe' &&
+        !this.story.storyFlags?.malikCafeSceneCompleted &&
+        this.nearestNpcCache?.id === 'malik'
+      ) {
+        this.nearestNpcCache = null;
+      }
       this.nearestServiceCache = bestService;
     } else {
       this.nearestNpcCache = null;
@@ -3822,6 +4038,19 @@ export class GameEngine {
     if (this.mode === 'menu' || this.mode === 'credits') {
       this.cameraRig.setFreeCinematic(false);
       this.cameraRig.updateMenuOrbit(dt);
+    } else if (this.malikCafeApproach) {
+      const seats = this.interiors.getStationCafeSeats();
+      if (seats) {
+        this.cameraRig.updateIndoorDialogueShot(
+          dt,
+          'cafe_wide',
+          'malik_approach',
+          seats.jumaPos,
+          seats.malikPos,
+          seats.tablePos,
+          this.activeInterior?.insideBounds ?? null
+        );
+      }
     } else if (this.activeMalikScene) {
       const s = this.activeMalikScene;
       const beat = s.beats[s.beatIndex];

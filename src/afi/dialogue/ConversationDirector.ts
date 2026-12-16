@@ -100,28 +100,6 @@ export class ConversationDirector {
     intent: AFIIntent
   ): AFIChoiceOption[] | undefined {
     if (
-      profile.npcId === 'malik' &&
-      context.missionId === 'chron_s1_01' &&
-      context.objectiveId === 'chron_01_station_cafe' &&
-      topic === 'father_records'
-    ) {
-      return [
-        {
-          id: 'ask_father_direct',
-          label: 'Ask about my father’s records',
-          playerText: 'What exactly did you keep from my father’s old route papers?',
-          hint: 'Stay on facts',
-        },
-        {
-          id: 'ask_father_enemies',
-          label: 'Ask who fears those papers',
-          playerText: 'Who in Mji Mkuu is still nervous about my father’s name?',
-          hint: 'Press for suspects',
-        },
-      ];
-    }
-
-    if (
       profile.npcId === 'victor' &&
       context.missionId === 'chron_s1_04' &&
       (intent === 'question' || topic === 'westlands_deal') &&

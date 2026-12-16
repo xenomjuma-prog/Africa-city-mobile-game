@@ -694,6 +694,10 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   const canReplayFinale =
     hud.completedMissionIds.includes('m14_city_divided') ||
     hud.story.unlockedEndings.length > 0;
+  const canReplayMalikScene = Boolean(
+    hud.story.storyFlags?.malikCafeSceneCompleted ||
+      hud.completedMissionIds.includes('chron_s1_02')
+  );
 
   const currentChapterInfo =
     STORY_CHAPTERS.find((c) => c.chapter === hud.story.currentChapter) || STORY_CHAPTERS[0];
@@ -1020,11 +1024,21 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   {onReplayMalikScene && (
                     <button
                       type="button"
+                      disabled={!canReplayMalikScene}
                       onClick={() => {
                         onClose();
                         onReplayMalikScene();
                       }}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e59a24]/45 bg-[#e59a24]/10 px-3 text-xs font-semibold text-[#f3b444] hover:border-[#e59a24] cursor-pointer whitespace-nowrap"
+                      title={
+                        canReplayMalikScene
+                          ? 'Replay Juma and Malik’s Central Station Café meeting'
+                          : 'Meet Malik inside Central Station Café first to unlock replay'
+                      }
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap ${
+                        canReplayMalikScene
+                          ? 'border-[#e59a24]/45 bg-[#e59a24]/10 text-[#f3b444] hover:border-[#e59a24] cursor-pointer'
+                          : 'border-white/10 bg-white/5 text-white/35 cursor-not-allowed'
+                      }`}
                     >
                       <Coffee className="h-3.5 w-3.5" />
                       <span>Replay Malik Café Scene</span>

@@ -73,6 +73,9 @@ export class NpcSystem {
   private lipSyncAmplitude = 0;
   private finaleStaged = false;
   private savedPreFinale = new Map<string, { x: number; y: number; z: number; yaw: number }>();
+  private malikCafeGuideMode: 'normal' | 'walk_to_door' | 'inside_cafe' = 'normal';
+  private malikCafeDoorPos: Vec2 = { x: 48.6, z: 112.0 };
+  private malikInsideCafeHidden = false;
 
   constructor(contactShadowTex: THREE.Texture, enableShadows: boolean) {
     // 1. Spawn all 11 named African story NPCs across all six districts
@@ -113,6 +116,37 @@ export class NpcSystem {
 
   setCinematicSpeaker(npcId: string | null): void {
     this.cinematicSpeakerId = npcId;
+  }
+
+  setMalikCafeGuideState(
+    mode: 'normal' | 'walk_to_door' | 'inside_cafe',
+    doorPos?: Vec2
+  ): void {
+    if (doorPos) {
+      this.malikCafeDoorPos = { ...doorPos };
+    }
+    if (mode === 'normal') {
+      const wasHidden = this.malikInsideCafeHidden;
+      this.malikCafeGuideMode = 'normal';
+      this.malikInsideCafeHidden = false;
+      if (wasHidden) {
+        const malik = this.npcs.find((n) => n.profile.id === 'malik');
+        if (malik) {
+          malik.position.set(malik.profile.homePos.x, surfaceHeightAt(malik.profile.homePos.x, malik.profile.homePos.z), malik.profile.homePos.z);
+          malik.rig.root.position.copy(malik.position);
+        }
+      }
+      return;
+    }
+    this.malikCafeGuideMode = mode;
+    if (mode === 'inside_cafe') {
+      this.malikInsideCafeHidden = true;
+      const malik = this.npcs.find((n) => n.profile.id === 'malik');
+      if (malik) {
+        malik.rig.root.visible = false;
+        malik.labelSprite.visible = false;
+      }
+    }
   }
 
   /**
@@ -194,6 +228,7 @@ export class NpcSystem {
     let best: ActiveNpc | null = null;
     let bestDist = maxRange;
     for (const npc of this.npcs) {
+      if (npc.profile.id === 'malik' && this.malikInsideCafeHidden) continue;
       const d = Math.hypot(npc.position.x - playerPos.x, npc.position.z - playerPos.z);
       if (d < bestDist) {
         bestDist = d;
@@ -247,6 +282,36 @@ export class NpcSystem {
         npc.rig.update(dt, amp > 0.05 ? 'talk' : 'idle', 0, amp);
         npc.rig.root.position.copy(npc.position);
         npc.rig.root.rotation.y = npc.yaw;
+        continue;
+      }
+
+      if (npc.profile.id === 'malik' && this.malikCafeGuideMode !== 'normal') {
+        if (this.malikCafeGuideMode === 'inside_cafe' || this.malikInsideCafeHidden) {
+          npc.rig.root.visible = false;
+          npc.labelSprite.visible = false;
+          continue;
+        }
+        const gx = this.malikCafeDoorPos.x;
+        const gz = this.malikCafeDoorPos.z;
+        const dDoor = Math.hypot(gx - npc.position.x, gz - npc.position.z);
+        if (dDoor <= 1.6) {
+          this.malikInsideCafeHidden = true;
+          npc.rig.root.visible = false;
+          npc.labelSprite.visible = false;
+          continue;
+        }
+        npc.rig.root.visible = distToPlayer < 185;
+        npc.labelSprite.visible = distToPlayer < 19;
+        const nx = (gx - npc.position.x) / dDoor;
+        const nz = (gz - npc.position.z) / dDoor;
+        const step = Math.min(dDoor, 3.2 * dt);
+        npc.position.x += nx * step;
+        npc.position.z += nz * step;
+        npc.position.y = surfaceHeightAt(npc.position.x, npc.position.z);
+        npc.yaw = angleLerp(npc.yaw, Math.atan2(nx, nz), 1 - Math.exp(-8 * dt));
+        npc.rig.root.position.copy(npc.position);
+        npc.rig.root.rotation.y = npc.yaw;
+        npc.rig.update(dt, 'walk', 0.85, 0);
         continue;
       }
 
@@ -336,6 +401,7 @@ export class NpcSystem {
 
   appendMiniMapEntities(out: MiniMapEntity[]): void {
     for (const npc of this.npcs) {
+      if (npc.profile.id === 'malik' && this.malikInsideCafeHidden) continue;
       out.push({
         id: `npc_${npc.profile.id}`,
         x: npc.position.x,

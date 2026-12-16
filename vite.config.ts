@@ -6,7 +6,16 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const now = new Date();
+  const buildTimestamp = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    now.getUTCDate()
+  ).padStart(2, '0')} ${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')} UTC`;
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify('1.2.1-anr1.1'),
+      __BUILD_TIMESTAMP__: JSON.stringify(buildTimestamp),
+    },
     plugins: [
       react(),
       tailwindcss(),

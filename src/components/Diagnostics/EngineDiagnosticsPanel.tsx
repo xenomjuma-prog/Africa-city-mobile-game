@@ -129,12 +129,16 @@ export const EngineDiagnosticsPanel: React.FC<EngineDiagnosticsPanelProps> = ({ 
         <div className="border-t border-white/10 pt-2">
           <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-[#f3b444]">
             <span className="whitespace-nowrap">PWA Auto-Update &amp; Version</span>
-            <span className="text-white/55 whitespace-nowrap">v1.2.0 (ANR 1.1)</span>
+            <span className="text-white/55 whitespace-nowrap">
+              v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1-anr1.1'}
+            </span>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-white/55 shrink-0 whitespace-nowrap">Build Time</span>
-              <span className="text-right whitespace-nowrap tabular-nums text-white">2026-12-14 05:30</span>
+              <span className="text-right whitespace-nowrap tabular-nums text-white">
+                {typeof __BUILD_TIMESTAMP__ !== 'undefined' ? __BUILD_TIMESTAMP__ : '2026-12-16 03:35 UTC'}
+              </span>
             </div>
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-white/55 shrink-0 whitespace-nowrap">SW Status</span>

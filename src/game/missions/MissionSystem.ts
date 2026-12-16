@@ -57,7 +57,7 @@ export function createInitialMissions(): MissionDef[] {
         {
           id: 'chron_01_meet_malik',
           label: 'Meet Malik at Central Grand Station',
-          description: 'Walk to the Central Grand Station concourse and speak with Malik.',
+          description: 'Walk to Central Grand Station and speak with Malik before heading into the café.',
           type: 'talk',
           targetNpcId: 'malik',
           targetPos: { x: 58, z: 110 },
@@ -66,8 +66,8 @@ export function createInitialMissions(): MissionDef[] {
         },
         {
           id: 'chron_01_station_cafe',
-          label: 'Sit down with Malik inside Central Station Café',
-          description: 'Join Malik at his booth inside Central Station Café to catch up and ask about your father.',
+          label: 'Enter Central Station Café to meet Malik',
+          description: 'Step through the Central Station Café entrance beside the plaza and sit down with Malik inside.',
           type: 'inspect',
           targetPos: { x: 47.4, z: 112.0 },
           radius: 0,
@@ -1533,7 +1533,12 @@ export class MissionSystem {
     activeId: string,
     completedIds: string[],
     progress: Record<string, string[]>,
-    decisions?: StoryState['decisions']
+    decisions?: StoryState['decisions'],
+    migration?: {
+      malikCafeSceneCompleted?: boolean;
+      rentedHomeId?: string | null;
+      visitedHomeIds?: string[];
+    }
   ): void {
     this.missions = createInitialMissions();
     if (decisions) this.applyStoryBranches(decisions);
@@ -1552,6 +1557,37 @@ export class MissionSystem {
       }
     }
 
+    // Safe backward-compatible migration for Season 1 Mission 01:
+    // Ensure players cannot skip the Central Station Café indoor scene due to an older pre-café save or checkpoint.
+    const s1 = this.missions.find((m) => m.id === 'chron_s1_01');
+    if (s1 && migration) {
+      const rentObj = s1.objectives.find((o) => o.id === 'chron_01_rent_home');
+      const visitObj = s1.objectives.find((o) => o.id === 'chron_01_visit_home');
+      const cafeObj = s1.objectives.find((o) => o.id === 'chron_01_station_cafe');
+      if (rentObj && migration.rentedHomeId && !rentObj.completed) {
+        rentObj.completed = true;
+      }
+      if (visitObj && (migration.visitedHomeIds?.length ?? 0) > 0 && !visitObj.completed) {
+        visitObj.completed = true;
+      }
+      const hasAdvancedBeyondS1_02 =
+        this.completedMissionIds.includes('chron_s1_02') ||
+        this.completedMissionIds.includes('chron_s1_03') ||
+        this.completedMissionIds.includes('chron_s1_04') ||
+        this.completedMissionIds.includes('chron_s1_05');
+      const isChroniclesContext =
+        activeId.startsWith('chron_') || this.completedMissionIds.includes('chron_s1_01');
+      if (
+        cafeObj &&
+        isChroniclesContext &&
+        !migration.malikCafeSceneCompleted &&
+        !hasAdvancedBeyondS1_02
+      ) {
+        cafeObj.completed = false;
+        this.completedMissionIds = this.completedMissionIds.filter((id) => id !== 'chron_s1_01');
+      }
+    }
+
     const candidate = this.missions.find((m) => m.id === activeId);
     const firstUncompletedStory = this.missions.find(
       (m) => m.category === 'story' && !this.completedMissionIds.includes(m.id) && this.isMissionUnlocked(m)
@@ -1564,6 +1600,13 @@ export class MissionSystem {
       this.activeMissionId = firstUncompletedStory?.id ?? firstUncompletedAny?.id ?? this.missions[0].id;
     } else if (this.completedMissionIds.includes(candidate.id) && (firstUncompletedStory || firstUncompletedAny)) {
       this.activeMissionId = (firstUncompletedStory || firstUncompletedAny)!.id;
+    } else if (
+      s1 &&
+      !this.completedMissionIds.includes('chron_s1_01') &&
+      activeId === 'chron_s1_02' &&
+      !migration?.malikCafeSceneCompleted
+    ) {
+      this.activeMissionId = 'chron_s1_01';
     } else {
       this.activeMissionId = candidate.id;
     }
@@ -1744,6 +1787,13 @@ export class MissionSystem {
       this.completeObjective(obj, onObjectiveDone, onMissionDone, decisions);
     } else if (event === 'entered_home' && obj.id === 'chron_01_visit_home') {
       this.completeObjective(obj, onObjectiveDone, onMissionDone, decisions);
+    }
+  }
+
+  notifyEnteredStationCafe(): void {
+    const obj = this.getActiveObjective();
+    if (obj && obj.id === 'chron_01_meet_malik') {
+      obj.completed = true;
     }
   }
 
