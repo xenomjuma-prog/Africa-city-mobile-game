@@ -677,7 +677,7 @@ export const NPC_CATALOG: NpcProfile[] = [
     locationLabel: 'Pwani Spice Café · Coastal Strip',
     personality: 'Serene, poetic, wise Swahili craftsman who remembers Mji Mkuu before the glass towers rose.',
     bio: 'Lifelong friend of Juma’s late uncle Samuel. Guarded the locked cedar chest containing the Jacaranda Ledger for ten quiet years beside Pwani Bay.',
-    voiceName: 'Puck',
+    voiceName: 'Charon',
     accentColor: '#2dd4bf',
     hasShop: 'restaurant',
     greeting:
@@ -853,7 +853,7 @@ export const NPC_CATALOG: NpcProfile[] = [
     locationLabel: 'Prism Diagrid Plaza',
     personality: 'Commanding, impatient with sentimentality, architectural visionary who believes steel, glass, and capital define the future.',
     bio: 'Chairman of Mbele Developments. Controls high-rise towers across Westlands and Upper Hill, seeking to modernize Mji Mkuu into a world-class financial hub.',
-    voiceName: 'Fenrir',
+    voiceName: 'Charon',
     accentColor: '#f59e0b',
     greeting:
       'Juma. Welcome to Upper Hill. Look down from here — this metropolis belongs to those who build with steel, not those who look backward.',

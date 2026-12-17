@@ -26,7 +26,9 @@ export interface VoiceCharacterProfile {
   displayName: string;
   gender: 'male' | 'female' | 'neutral';
   voiceName: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
-  pitch: number; // 0.7..1.4 for browser/OS TTS consistency
+  /** Deterministic index used to spread speakers cleanly across available OS/Android voices */
+  voiceSlot: number;
+  pitch: number; // 0.72..1.35 for browser/OS TTS consistency
   rate: number;  // 0.85..1.15
   langHint: string;
   speechStyle: string;
@@ -41,6 +43,7 @@ export interface VoiceSpeakMeta {
   voiceName?: string;
   speechStyle?: string;
   language?: AFILanguage | 'auto';
+  gender?: 'male' | 'female' | 'neutral';
 }
 
 export interface VoiceSpeakRequest {
@@ -80,7 +83,16 @@ export interface VoiceDiagnosticsSnapshot {
   offlineVoiceReady: boolean;
   offlineVoiceReason: string;
   lastSpokenSpeaker: string | null;
+  lastSpeakerId: string | null;
+  lastCharacterGender: 'male' | 'female' | 'neutral' | null;
+  lastRequestedVoiceProfile: string | null;
+  lastSelectedOsVoice: string | null;
+  lastSelectedOsLang: string | null;
+  lastVoicePoolCount: number;
+  sharedFallbackVoice: boolean;
+  fallbackReason: string | null;
   lastSpokenFormat: string | null;
   lastAudioDurationMs: number | null;
   queueLength: number;
 }
+

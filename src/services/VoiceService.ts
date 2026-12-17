@@ -62,6 +62,14 @@ class VoiceServiceImpl {
     offlineVoiceReady: false,
     offlineVoiceReason: 'Not checked yet.',
     lastSpokenSpeaker: null,
+    lastSpeakerId: null,
+    lastCharacterGender: null,
+    lastRequestedVoiceProfile: null,
+    lastSelectedOsVoice: null,
+    lastSelectedOsLang: null,
+    lastVoicePoolCount: 0,
+    sharedFallbackVoice: false,
+    fallbackReason: null,
     lastSpokenFormat: null,
     lastAudioDurationMs: null,
     queueLength: 0,
@@ -642,6 +650,14 @@ class VoiceServiceImpl {
 
     this.emitDiagnostics({
       lastSpokenSpeaker: profile.displayName,
+      lastSpeakerId: profile.speakerId,
+      lastCharacterGender: profile.gender,
+      lastRequestedVoiceProfile: `${profile.voiceName} · ${profile.gender} · p=${profile.pitch.toFixed(2)} r=${profile.rate.toFixed(2)} (${profile.langHint})`,
+      lastSelectedOsVoice: null,
+      lastSelectedOsLang: null,
+      lastVoicePoolCount: 0,
+      sharedFallbackVoice: false,
+      fallbackReason: localOnlyMode ? 'Offline Local-Only voice mode active' : !isOnline ? 'Device offline — using cached or OS speech' : null,
       generationStatus: 'idle',
       decodingStatus: 'idle',
       lastError: null,
@@ -687,6 +703,7 @@ class VoiceServiceImpl {
         this.emitDiagnostics({
           activeProvider: 'cache',
           generationStatus: 'ready',
+          fallbackReason: null,
         });
         request.onStart?.('cache');
         return cachedResult;
@@ -817,6 +834,16 @@ class VoiceServiceImpl {
     // 3. Provider-independent local Android/browser SpeechSynthesis (zero Gemini calls)
     const preferOfflineBrowser = localOnlyMode || !isOnline;
     if (BrowserSpeechProvider.isSupported()) {
+      const preSelection = BrowserSpeechProvider.resolveVoiceForProfile(profile, preferOfflineBrowser);
+      const osFallbackNotes = [
+        localOnlyMode
+          ? 'Local-Only mode (Gemini cloud disabled)'
+          : !isOnline
+          ? 'Device offline'
+          : cloudFailureReason,
+        preSelection.fallbackReason,
+      ].filter(Boolean);
+
       let browserResult: VoicePlaybackResult | null = null;
       const startRes = await BrowserSpeechProvider.speak(
         clean,
@@ -836,7 +863,12 @@ class VoiceServiceImpl {
               generationStatus: 'ready',
               decodingStatus: 'decoded',
               playbackStatus: 'playing',
-              lastSpokenFormat: `OS Speech (${profile.voiceName}, p=${profile.pitch.toFixed(2)})`,
+              lastSelectedOsVoice: preSelection.voiceName,
+              lastSelectedOsLang: preSelection.voiceLang,
+              lastVoicePoolCount: preSelection.poolCount,
+              sharedFallbackVoice: preSelection.sharedFallbackVoice,
+              fallbackReason: osFallbackNotes.length > 0 ? osFallbackNotes.join(' · ') : null,
+              lastSpokenFormat: `OS Speech (${preSelection.voiceName || 'Default'} · ${profile.voiceName} · p=${profile.pitch.toFixed(2)} r=${profile.rate.toFixed(2)})`,
               lastError: cloudFailureReason,
             });
             request.onStart?.('browser-tts');
@@ -886,6 +918,11 @@ class VoiceServiceImpl {
       this.emitDiagnostics({
         activeProvider: 'subtitle-fallback',
         playbackStatus: 'error',
+        lastSelectedOsVoice: preSelection.voiceName,
+        lastSelectedOsLang: preSelection.voiceLang,
+        lastVoicePoolCount: preSelection.poolCount,
+        sharedFallbackVoice: true,
+        fallbackReason: fallbackErr,
         lastError: fallbackErr,
       });
       finishOnce(subRes);
@@ -908,6 +945,8 @@ class VoiceServiceImpl {
     this.emitDiagnostics({
       activeProvider: 'subtitle-fallback',
       playbackStatus: 'error',
+      sharedFallbackVoice: true,
+      fallbackReason: reason,
       lastError: reason,
     });
     finishOnce(fallbackRes);

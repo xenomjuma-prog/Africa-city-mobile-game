@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { CollisionSystem } from '../physics/CollisionSystem';
 import { CharacterRig, type CharacterAppearance, type CharacterExpression } from '../player/CharacterRig';
+import { getNpcById } from '../npc/NpcCatalog';
+import { getIndoorSpecialistById } from '../npc/IndoorNpcCatalog';
 import type { InteriorDoorInfo, InteriorId, NearbyInteraction } from '../types';
 
 export type InteriorPropAction =
@@ -46,15 +48,26 @@ interface HingedInteriorDoor {
   collider: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
+interface IndoorNpcWaypoint {
+  x: number;
+  z: number;
+  y?: number;
+  pauseSec: number;
+  lookYaw?: number;
+  sit?: boolean;
+}
+
 interface IndoorNpcAgent {
   id: string;
+  afiNpcId: string;
   name: string;
   role: string;
   greeting: string;
   rig: CharacterRig;
-  waypoints: Array<{ x: number; z: number; y?: number; pauseSec: number; lookYaw?: number }>;
+  waypoints: IndoorNpcWaypoint[];
   wpIdx: number;
   pauseTimer: number;
+  stuckTimer: number;
   speed: number;
   x: number;
   y: number;
@@ -545,6 +558,7 @@ export class InteriorManager {
   private emberMat: THREE.MeshStandardMaterial | null = null;
   private fountainWater: THREE.Mesh | null = null;
   private elapsed = 0;
+  private activeDialogueNpcId: string | null = null;
 
   constructor(contactShadowTex: THREE.Texture, maxAniso: number, enableShadows: boolean) {
     this.contactShadowTex = contactShadowTex;
@@ -568,6 +582,19 @@ export class InteriorManager {
 
   getLightModeName(): string {
     return LIGHT_MODE_NAMES[this.lightModeIdx];
+  }
+
+  setActiveDialogueNpc(npcId: string | null): void {
+    this.activeDialogueNpcId = npcId;
+  }
+
+  getNpcPosition(npcId: string): THREE.Vector3 | null {
+    const npc = this.npcs.find((n) => n.afiNpcId === npcId || n.id === npcId);
+    if (npc) return npc.rig.root.position;
+    if (npcId === 'malik' && this.malikCafeActor) {
+      return this.malikCafeActor.rig.root.position;
+    }
+    return null;
   }
 
   /** Unloads and disposes the active interior completely (geometries, materials, textures, NPCs). */
@@ -597,6 +624,7 @@ export class InteriorManager {
     this.fountainWater = null;
     this.malikCafeActor = null;
     this.malikCafeSceneState.active = false;
+    this.activeDialogueNpcId = null;
     this.activeDoor = null;
     this.lightModeIdx = 0;
   }
@@ -711,6 +739,39 @@ export class InteriorManager {
         break;
       case 'juma_executive_loft':
         this.buildJumaExecutiveLoft(root, door, cx, fy, cz);
+        break;
+      case 'mji_central_bank':
+        this.buildCentralBankInterior(root, door, cx, fy, cz);
+        break;
+      case 'civic_police_annex':
+        this.buildCivicPoliceAnnexInterior(root, door, cx, fy, cz);
+        break;
+      case 'upper_hill_hospital':
+        this.buildHospitalInterior(root, door, cx, fy, cz);
+        break;
+      case 'parliament_hall':
+        this.buildParliamentHallInterior(root, door, cx, fy, cz);
+        break;
+      case 'university_hall':
+        this.buildUniversityHallInterior(root, door, cx, fy, cz);
+        break;
+      case 'benga_terrace':
+        this.buildBengaTerraceInterior(root, door, cx, fy, cz);
+        break;
+      case 'central_station_concourse':
+        this.buildStationConcourseInterior(root, door, cx, fy, cz);
+        break;
+      case 'mkia_terminal':
+        this.buildAirportTerminalInterior(root, door, cx, fy, cz);
+        break;
+      case 'savanna_hotel':
+        this.buildSavannaHotelInterior(root, door, cx, fy, cz);
+        break;
+      case 'prism_mbele_office':
+        this.buildPrismMbeleOfficeInterior(root, door, cx, fy, cz);
+        break;
+      case 'national_museum':
+        this.buildNationalMuseumInterior(root, door, cx, fy, cz);
         break;
     }
 
@@ -876,7 +937,7 @@ export class InteriorManager {
     return this.interactables.find((it) => it.id === id) ?? null;
   }
 
-  /** Finds closest interactive indoor object (light switch, chair, sofa, hinged door, counter, NPC, exit). */
+  /** Finds closest interactive indoor prop (light switch, chair, sofa, hinged door, counter, exit). */
   findNearestInteraction(playerPos: THREE.Vector3): NearbyInteraction | null {
     if (!this.activeDoor) return null;
     let best: InteriorInteractable | null = null;
@@ -911,29 +972,31 @@ export class InteriorManager {
       };
     }
 
-    // Check proximity to indoor NPCs for friendly ambient greetings
+    return null;
+  }
+
+  /** Finds closest AFI-capable indoor NPC for full spoken & AI dialogue. */
+  findNearestNpc(playerPos: THREE.Vector3, maxDist = 3.2): NearbyInteraction | null {
+    if (!this.activeDoor) return null;
     let bestNpc: IndoorNpcAgent | null = null;
-    let bestNpcDist = 2.6;
+    let bestDist = maxDist;
     for (let i = 0; i < this.npcs.length; i++) {
       const n = this.npcs[i];
       if (Math.abs(playerPos.y - n.y) > 2.0) continue;
       const d = Math.hypot(playerPos.x - n.x, playerPos.z - n.z);
-      if (d < bestNpcDist) {
-        bestNpcDist = d;
+      if (d < bestDist) {
+        bestDist = d;
         bestNpc = n;
       }
     }
-    if (bestNpc) {
-      return {
-        kind: 'interior_prop',
-        id: `npc_greet_${bestNpc.id}`,
-        label: `Greet ${bestNpc.name}`,
-        sublabel: bestNpc.role,
-        distance: bestNpcDist,
-      };
-    }
-
-    return null;
+    if (!bestNpc) return null;
+    return {
+      kind: 'npc',
+      id: bestNpc.afiNpcId,
+      label: `Talk to ${bestNpc.name}`,
+      sublabel: bestNpc.role,
+      distance: bestDist,
+    };
   }
 
   getNpcGreetingById(interactionId: string): { name: string; role: string; text: string } | null {
@@ -945,8 +1008,8 @@ export class InteriorManager {
     return { name: npc.name, role: npc.role, text: npc.greeting };
   }
 
-  /** Animates hinged interior doors, indoor NPC waypoint walking, grill embers, and mall fountain. */
-  update(dt: number, playerPos: THREE.Vector3): void {
+  /** Animates hinged interior doors, indoor NPC collision-aware waypoint walking/seating/talking, embers, and fountain. */
+  update(dt: number, playerPos: THREE.Vector3, dialogueSpeakingAmp = 0): void {
     if (!this.activeDoor || dt <= 0) return;
     this.elapsed += dt;
 
@@ -986,28 +1049,64 @@ export class InteriorManager {
       }
     }
 
-    // 3. Indoor NPCs: clean furniture-free waypoint patrol & player yield
+    // 3. Indoor NPCs: active dialogue facing/lip-sync, seated poses, collision-safe waypoint patrol & stuck recovery
+    const bounds = this.activeDoor.insideBounds;
+    const isUpperMall = (y: number) =>
+      this.activeDoor?.id === 'westgate_mall' && y > this.activeDoor.floorY + 2.2;
+
     for (let i = 0; i < this.npcs.length; i++) {
       const n = this.npcs[i];
+      const curWp = n.waypoints[n.wpIdx];
+      const isSeatedStop = Boolean(curWp?.sit) && (n.waypoints.length <= 1 || n.pauseTimer > 0);
+      const isInDialogue =
+        this.activeDialogueNpcId !== null &&
+        (n.afiNpcId === this.activeDialogueNpcId || n.id === this.activeDialogueNpcId);
+
+      if (isInDialogue) {
+        if (!isSeatedStop) {
+          const faceP = Math.atan2(playerPos.x - n.x, playerPos.z - n.z);
+          let diff = ((faceP - n.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          n.yaw += diff * (1 - Math.exp(-8.5 * dt));
+        } else if (curWp?.lookYaw !== undefined) {
+          let diff = ((curWp.lookYaw - n.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          n.yaw += diff * (1 - Math.exp(-6 * dt));
+        }
+        n.rig.root.position.set(n.x, n.y, n.z);
+        n.rig.root.rotation.y = n.yaw;
+        n.rig.update(
+          dt,
+          isSeatedStop ? 'seated_talk' : 'talk',
+          dialogueSpeakingAmp > 0.04 ? 0.65 : 0.1,
+          dialogueSpeakingAmp,
+          0,
+          0,
+          0,
+          'warm'
+        );
+        continue;
+      }
+
       if (n.waypoints.length <= 1) {
-        // Stationary clerk / receptionist: politely turn slightly toward player when nearby
         const distP = Math.hypot(playerPos.x - n.x, playerPos.z - n.z);
-        const baseYaw = n.waypoints[0]?.lookYaw ?? n.yaw;
+        const baseYaw = curWp?.lookYaw ?? n.yaw;
         let goalYaw = baseYaw;
-        if (distP < 4.5 && Math.abs(playerPos.y - n.y) < 1.8) {
+        if (!isSeatedStop && distP < 4.5 && Math.abs(playerPos.y - n.y) < 1.8) {
           goalYaw = Math.atan2(playerPos.x - n.x, playerPos.z - n.z);
         }
         let diff = ((goalYaw - n.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
         if (diff < -Math.PI) diff += Math.PI * 2;
         n.yaw += diff * (1 - Math.exp(-4.5 * dt));
+        n.rig.root.position.set(n.x, n.y, n.z);
         n.rig.root.rotation.y = n.yaw;
-        n.rig.update(dt, 'idle', 0, 0);
+        n.rig.update(dt, isSeatedStop ? 'sit' : 'idle', 0, 0);
         continue;
       }
 
       // Pause politely if player stands right in front
       const pDist = Math.hypot(playerPos.x - n.x, playerPos.z - n.z);
-      if (pDist < 1.35 && Math.abs(playerPos.y - n.y) < 1.5) {
+      if (pDist < 1.35 && Math.abs(playerPos.y - n.y) < 1.5 && !isSeatedStop) {
         const faceP = Math.atan2(playerPos.x - n.x, playerPos.z - n.z);
         let diff = ((faceP - n.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
         if (diff < -Math.PI) diff += Math.PI * 2;
@@ -1019,14 +1118,14 @@ export class InteriorManager {
 
       if (n.pauseTimer > 0) {
         n.pauseTimer -= dt;
-        const wp = n.waypoints[n.wpIdx];
-        if (wp.lookYaw !== undefined) {
-          let diff = ((wp.lookYaw - n.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (curWp?.lookYaw !== undefined) {
+          let diff = ((curWp.lookYaw - n.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
           if (diff < -Math.PI) diff += Math.PI * 2;
           n.yaw += diff * (1 - Math.exp(-4 * dt));
         }
+        n.rig.root.position.set(n.x, n.y, n.z);
         n.rig.root.rotation.y = n.yaw;
-        n.rig.update(dt, 'idle', 0, 0);
+        n.rig.update(dt, isSeatedStop ? 'sit' : 'idle', 0, 0);
         continue;
       }
 
@@ -1035,18 +1134,39 @@ export class InteriorManager {
       const dx = target.x - n.x;
       const dz = target.z - n.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 0.22) {
+      if (dist < 0.24) {
         n.x = target.x;
         n.z = target.z;
         if (target.y !== undefined) n.y = target.y;
         n.wpIdx = nextIdx;
         n.pauseTimer = target.pauseSec;
+        n.stuckTimer = 0;
         n.rig.root.position.set(n.x, n.y, n.z);
-        n.rig.update(dt, 'idle', 0, 0);
+        n.rig.update(dt, target.sit ? 'sit' : 'idle', 0, 0);
       } else {
         const step = Math.min(dist, n.speed * dt);
-        n.x += (dx / dist) * step;
-        n.z += (dz / dist) * step;
+        const wantX = n.x + (dx / dist) * step;
+        const wantZ = n.z + (dz / dist) * step;
+        const colSys = isUpperMall(n.y) ? this.upperCollisions : this.collisions;
+        if (!target.sit) {
+          colSys.resolveCircleInBounds(wantX, wantZ, 0.34, bounds, _colTmp);
+          const moved = Math.hypot(_colTmp.x - n.x, _colTmp.z - n.z);
+          n.x = _colTmp.x;
+          n.z = _colTmp.z;
+          if (moved < step * 0.18) {
+            n.stuckTimer += dt;
+            if (n.stuckTimer > 1.2) {
+              n.wpIdx = nextIdx;
+              n.pauseTimer = Math.max(1.2, target.pauseSec * 0.5);
+              n.stuckTimer = 0;
+            }
+          } else {
+            n.stuckTimer = 0;
+          }
+        } else {
+          n.x = wantX;
+          n.z = wantZ;
+        }
         if (target.y !== undefined) {
           n.y = THREE.MathUtils.lerp(n.y, target.y, step / dist);
         }
@@ -1436,11 +1556,12 @@ export class InteriorManager {
     parent: THREE.Object3D,
     cfg: {
       id: string;
+      afiNpcId?: string;
       name: string;
       role: string;
       greeting: string;
       appearance: CharacterAppearance;
-      waypoints: Array<{ x: number; z: number; y?: number; pauseSec: number; lookYaw?: number }>;
+      waypoints: IndoorNpcWaypoint[];
       speed?: number;
       defaultY: number;
     }
@@ -1451,10 +1572,11 @@ export class InteriorManager {
     const startYaw = first.lookYaw ?? 0;
     rig.root.position.set(first.x, startY, first.z);
     rig.root.rotation.set(0, startYaw, 0);
-    rig.update(0.016, 'idle', 0, 0);
+    rig.update(0.016, first.sit ? 'sit' : 'idle', 0, 0);
     parent.add(rig.root);
     this.npcs.push({
       id: cfg.id,
+      afiNpcId: cfg.afiNpcId ?? cfg.id,
       name: cfg.name,
       role: cfg.role,
       greeting: cfg.greeting,
@@ -1462,12 +1584,51 @@ export class InteriorManager {
       waypoints: cfg.waypoints,
       wpIdx: 0,
       pauseTimer: first.pauseSec,
+      stuckTimer: 0,
       speed: cfg.speed ?? 1.45,
       x: first.x,
       y: startY,
       z: first.z,
       yaw: startYaw,
     });
+  }
+
+  private addCatalogIndoorNpc(
+    parent: THREE.Object3D,
+    npcId: string,
+    defaultY: number,
+    waypoints: IndoorNpcWaypoint[],
+    speed = 1.2
+  ): void {
+    const specialist = getIndoorSpecialistById(npcId);
+    if (specialist) {
+      this.addIndoorNpc(parent, {
+        id: specialist.id,
+        afiNpcId: specialist.id,
+        name: specialist.name,
+        role: specialist.occupation,
+        greeting: specialist.greeting,
+        appearance: specialist.appearance,
+        waypoints,
+        speed,
+        defaultY,
+      });
+      return;
+    }
+    const cast = getNpcById(npcId);
+    if (cast) {
+      this.addIndoorNpc(parent, {
+        id: cast.id,
+        afiNpcId: cast.id,
+        name: cast.name,
+        role: cast.occupation,
+        greeting: cast.greeting,
+        appearance: cast.appearance,
+        waypoints,
+        speed,
+        defaultY,
+      });
+    }
   }
 
   private addWallArt(
@@ -3834,32 +3995,17 @@ export class InteriorManager {
     this.addRoomLight(root, 0xfff0d4, 20, 14, cx + 2.2, fy + H - 0.4, cz - 1.2);
     this.addRoomLight(root, 0xffe9c8, 15, 12, bx - 1.8, fy + 2.5, bz + 1.4);
 
-    // Subtle background café staff & regular patron
-    this.addIndoorNpc(root, {
-      id: 'stncafe_barista',
-      name: 'Grace Nyambura',
-      role: 'Barista',
-      greeting: 'Karibu Station Café! Malik saved your favorite booth by the far wall.',
-      defaultY: fy,
-      appearance: {
-        gender: 'female',
-        skinColor: '#7e4e31',
-        hairStyle: 'bun',
-        hairColor: '#14110f',
-        topColor: '#f5f0e6',
-        topPattern: 'solid',
-        accentColor: '#b45309',
-        pantsColor: '#292524',
-        shoeColor: '#452817',
-        hasApron: true,
-        apronColor: '#78350f',
-      },
-      waypoints: [
+    // Subtle background café staff & regular patron (wired to AFI & distinct persistent voices)
+    this.addCatalogIndoorNpc(
+      root,
+      'station_barista',
+      fy,
+      [
         { x: cx + 2.2, z: cz - 4.1, pauseSec: 5.5, lookYaw: 0 },
         { x: cx + 3.6, z: cz - 4.1, pauseSec: 4.5, lookYaw: 0 },
       ],
-      speed: 0.75,
-    });
+      0.75
+    );
     this.addIndoorNpc(root, {
       id: 'stncafe_guest',
       name: 'Bramwel Ochieng',
@@ -4295,5 +4441,1070 @@ export class InteriorManager {
     this.addHemi(root, 0xfff8ef, 0x8f7e68, 1.4);
     this.addRoomLight(root, 0xffe9c6, 26, 16, cx - 2.8, fy + H - 0.4, cz + 0.4);
     this.addRoomLight(root, 0xfff3de, 22, 15, cx + 3.6, fy + H - 0.4, cz - 0.6);
+  }
+
+  // ==================== 13. SAVANNA EQUITY BANK ====================
+
+  private buildCentralBankInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 18.0;
+    const D = 15.0;
+    const H = 4.4;
+
+    const marbleTex = createTiledFloorTexture(this.maxAniso, '#e5dfd3', '#d6cfc2', '#9b9181', 4, 5, 4, true);
+    this.track(marbleTex);
+    this.box(root, W, 0.2, D, this.mat({ map: marbleTex, roughness: 0.26, metalness: 0.08 }), cx, fy - 0.1, cz);
+
+    const wallMat = this.mat({ color: 0xf4f0e8, roughness: 0.72 });
+    const navyMat = this.mat({ color: 0x0f274a, roughness: 0.52 });
+    const brassMat = this.mat({ color: 0xd9a441, roughness: 0.24, metalness: 0.85 });
+    const glassMat = this.mat({ color: 0xaad8e6, roughness: 0.1, transparent: true, opacity: 0.38 });
+
+    this.box(root, W, H, 0.24, wallMat, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, navyMat, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, wallMat, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, wallMat, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xf6f4ee, roughness: 0.76 }), cx, fy + H + 0.09, cz);
+
+    // Teller Desk Counter (north-east section, leaving open aisle to vault door on north-west)
+    const walnutTex = createRichWoodTexture(this.maxAniso);
+    this.track(walnutTex);
+    const deskMat = this.mat({ map: walnutTex, roughness: 0.44 });
+    this.box(root, 7.6, 1.05, 0.9, deskMat, cx + 2.8, fy + 0.525, cz - 4.3);
+    this.box(root, 7.75, 0.08, 1.05, brassMat, cx + 2.8, fy + 1.09, cz - 4.3);
+    this.box(root, 7.4, 1.15, 0.06, glassMat, cx + 2.8, fy + 1.72, cz - 4.0);
+    this.collisions.addBox('bank_teller_desk', cx + 2.8, cz - 4.3, 7.8, 1.1, 2.2, 'prop');
+
+    const bankSignTex = createSignTexture(
+      this.maxAniso,
+      '#0f274a',
+      'SAVANNA EQUITY',
+      'WESTGATE TREASURY & ESCROW',
+      '#ffffff',
+      '#fbbf24'
+    );
+    this.track(bankSignTex);
+    this.box(root, 5.2, 1.15, 0.08, this.mat({ map: bankSignTex, roughness: 0.35 }), cx + 2.8, fy + 3.05, cz - D * 0.5 + 0.06);
+
+    // Armored Vault Wing Partition (west side) with hinged vault door
+    this.box(root, 2.4, H, 0.22, navyMat, cx - 7.8, fy + H * 0.5, cz - 2.6);
+    this.box(root, 2.2, H, 0.22, navyMat, cx - 2.7, fy + H * 0.5, cz - 2.6);
+    this.box(root, 0.22, H, 4.9, navyMat, cx - 1.6, fy + H * 0.5, cz - 5.05);
+    this.collisions.addBox('bank_vwall_l', cx - 7.8, cz - 2.6, 2.5, 0.3, H, 'prop');
+    this.collisions.addBox('bank_vwall_r', cx - 2.7, cz - 2.6, 2.3, 0.3, H, 'prop');
+    this.collisions.addBox('bank_vwall_e', cx - 1.6, cz - 5.05, 0.3, 5.0, H, 'prop');
+    this.addHingedDoor(root, 'bank_vault', 'Treasury Vault Door', cx - 6.5, fy, cz - 2.6, 1.5, 2.5, 'along_x', 1, 'glass', false);
+
+    // Bullion chest inside vault
+    this.box(root, 1.8, 1.15, 1.1, brassMat, cx - 4.8, fy + 0.58, cz - 5.8);
+    this.collisions.addBox('bank_bullion', cx - 4.8, cz - 5.8, 1.9, 1.2, 1.2, 'prop');
+    this.interactables.push({
+      id: 'bank_escrow_index',
+      x: cx + 2.8,
+      y: fy,
+      z: cz - 3.0,
+      radius: 2.0,
+      label: 'Inspect Co-op Escrow Registry',
+      sublabel: 'Savanna Equity Bank',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: '1998 Mji Mkuu Co-op Escrow Index',
+        detail:
+          'Certified bank microfiche confirming Samuel Kiprop’s original depot shares were never voluntarily liquidated.',
+      },
+    });
+
+    // Customer lounge seating + coffee table (south-west)
+    const pillowTex = createMudclothPatternTexture(this.maxAniso, '#0f274a', '#e2e8f0', '#fbbf24', 2, 2);
+    this.track(pillowTex);
+    this.addSofa(root, cx - 5.2, fy, cz + 2.4, 2.8, Math.PI * 0.5, 0x1e293b, pillowTex, 'bank_sofa', 'Bank Lounge Sofa', 'Savanna Equity Bank');
+    this.box(root, 0.9, 0.44, 1.4, deskMat, cx - 3.3, fy + 0.22, cz + 2.4);
+    this.collisions.addBox('bank_tbl', cx - 3.3, cz + 2.4, 1.0, 1.5, 0.5, 'prop');
+
+    this.addPottedTree(root, cx + 7.2, fy, cz - 5.8, 1.0, 0xd4cfc7, true);
+    this.addPendantLamp(root, cx + 2.8, fy + H, cz - 2.2, 0.95, 0xd9a441, 0xfff0cc, 0.28);
+    this.addPendantLamp(root, cx - 3.5, fy + H, cz + 1.8, 0.95, 0x0f274a, 0xffeacc, 0.26);
+    this.addLightSwitch(root, cx + 1.9, fy, cz + D * 0.5 - 0.08, 'north', 'Savanna Equity Bank');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.6, '#38bdf8');
+
+    this.addHemi(root, 0xf8fbff, 0x7c7468, 1.38);
+    this.addRoomLight(root, 0xfff5e4, 24, 16, cx + 2.2, fy + H - 0.4, cz - 2.0);
+    this.addRoomLight(root, 0xe8f3ff, 20, 15, cx - 4.0, fy + H - 0.4, cz + 1.5);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'bank_teller_sara',
+      fy,
+      [
+        { x: cx + 1.4, z: cz - 2.9, pauseSec: 5.2, lookYaw: 0 },
+        { x: cx + 4.2, z: cz - 2.9, pauseSec: 4.5, lookYaw: 0 },
+      ],
+      1.05
+    );
+    this.addCatalogIndoorNpc(
+      root,
+      'fortis_exec1',
+      fy,
+      [{ x: cx - 5.1, z: cz + 2.4, pauseSec: 99, lookYaw: Math.PI * 0.5, sit: true }],
+      0
+    );
+  }
+
+  // ==================== 14. WESTGATE CIVIC POLICE ANNEX ====================
+
+  private buildCivicPoliceAnnexInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 17.0;
+    const D = 14.0;
+    const H = 3.9;
+
+    const tileTex = createTiledFloorTexture(this.maxAniso, '#cbd5e1', '#bfc9d6', '#94a3b8', 4, 5, 4);
+    this.track(tileTex);
+    this.box(root, W, 0.2, D, this.mat({ map: tileTex, roughness: 0.46 }), cx, fy - 0.1, cz);
+
+    const wallMat = this.mat({ color: 0xf1f5f9, roughness: 0.78 });
+    const slateMat = this.mat({ color: 0x1e293b, roughness: 0.55 });
+    const walnutMat = this.mat({ color: 0x5c3820, roughness: 0.48 });
+
+    this.box(root, W, H, 0.24, wallMat, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, slateMat, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, wallMat, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, wallMat, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xe2e8f0, roughness: 0.74 }), cx, fy + H + 0.09, cz);
+
+    const annexSignTex = createSignTexture(
+      this.maxAniso,
+      '#1e1b4b',
+      'CIVIC POLICE ANNEX',
+      'MUNICIPAL INSPECTORATE · WESTGATE',
+      '#f8fafc',
+      '#c084fc'
+    );
+    this.track(annexSignTex);
+    this.box(root, 5.4, 1.15, 0.08, this.mat({ map: annexSignTex, roughness: 0.35 }), cx - 2.2, fy + 2.85, cz - D * 0.5 + 0.06);
+
+    // Precinct Duty Desk (west-north)
+    this.box(root, 4.8, 1.06, 0.95, walnutMat, cx - 3.6, fy + 0.53, cz - 4.0);
+    this.collisions.addBox('police_desk', cx - 3.6, cz - 4.0, 4.95, 1.1, 1.1, 'prop');
+
+    // Inspector Grace's Evidence & Case Room (east wing with hinged glass door)
+    this.box(root, 0.22, H, 5.8, wallMat, cx + 1.5, fy + H * 0.5, cz - 4.1);
+    this.box(root, 2.2, H, 0.22, wallMat, cx + 2.6, fy + H * 0.5, cz - 1.2);
+    this.box(root, 3.2, H, 0.22, wallMat, cx + 6.9, fy + H * 0.5, cz - 1.2);
+    this.collisions.addBox('pol_div_w', cx + 1.5, cz - 4.1, 0.3, 5.9, H, 'prop');
+    this.collisions.addBox('pol_div_s1', cx + 2.6, cz - 1.2, 2.3, 0.3, H, 'prop');
+    this.collisions.addBox('pol_div_s2', cx + 6.9, cz - 1.2, 3.3, 0.3, H, 'prop');
+    this.addHingedDoor(root, 'precinct_evidence', "Inspector's Office Door", cx + 3.8, fy, cz - 1.2, 1.45, 2.45, 'along_x', -1, 'glass', true);
+
+    // Subpoena & Evidence Case Board inside Inspector Grace's wing
+    this.box(root, 2.2, 0.78, 0.9, walnutMat, cx + 5.2, fy + 0.39, cz - 4.5);
+    this.collisions.addBox('pol_grace_desk', cx + 5.2, cz - 4.5, 2.3, 1.0, 0.9, 'prop');
+    this.interactables.push({
+      id: 'police_case_board',
+      x: cx + 5.2,
+      y: fy,
+      z: cz - 3.3,
+      radius: 2.0,
+      label: 'Inspect Westgate Rezoning Dossier',
+      sublabel: 'Municipal Inspectorate',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: 'Municipal Zoning & Customs Brief',
+        detail:
+          'Active subpoena tracker cross-referencing Kibo Holdings permits with old co-op deed seals.',
+      },
+    });
+
+    // Waiting bench (south-west)
+    this.addSofa(root, cx - 5.0, fy, cz + 2.2, 2.8, Math.PI * 0.5, 0x334155, null, 'police_bench', 'Precinct Bench', 'Civic Police Annex');
+
+    this.addPottedTree(root, cx + 6.8, fy, cz + 4.8, 0.9, 0x64748b, true);
+    this.addPendantLamp(root, cx - 3.4, fy + H, cz - 1.6, 0.75, 0x334155, 0xe0f2fe, 0.24);
+    this.addPendantLamp(root, cx + 4.8, fy + H, cz - 3.8, 0.75, 0x334155, 0xffe8c2, 0.24);
+    this.addLightSwitch(root, cx + 1.8, fy, cz + D * 0.5 - 0.08, 'north', 'Civic Police Annex');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.4, '#c084fc');
+
+    this.addHemi(root, 0xf8fafc, 0x64748b, 1.38);
+    this.addRoomLight(root, 0xf0f9ff, 22, 15, cx - 2.6, fy + H - 0.35, cz - 1.2);
+    this.addRoomLight(root, 0xfff3dc, 18, 13, cx + 4.8, fy + H - 0.35, cz - 3.6);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'officer_karanja',
+      fy,
+      [
+        { x: cx - 3.8, z: cz - 2.3, pauseSec: 5.5, lookYaw: 0 },
+        { x: cx - 1.4, z: cz - 2.3, pauseSec: 4.5, lookYaw: 0 },
+      ],
+      1.0
+    );
+    this.addCatalogIndoorNpc(
+      root,
+      'grace',
+      fy,
+      [
+        { x: cx + 4.8, z: cz - 3.0, pauseSec: 6.5, lookYaw: 0 },
+        { x: cx + 5.8, z: cz - 3.0, pauseSec: 4.5, lookYaw: -0.35 },
+      ],
+      0.95
+    );
+  }
+
+  // ==================== 15. UPPER HILL GENERAL HOSPITAL ====================
+
+  private buildHospitalInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 21.0;
+    const D = 17.0;
+    const H = 4.2;
+
+    const floorTex = createTiledFloorTexture(this.maxAniso, '#edf4f5', '#e2ecee', '#bfd1d5', 4, 6, 5);
+    this.track(floorTex);
+    this.box(root, W, 0.2, D, this.mat({ map: floorTex, roughness: 0.34 }), cx, fy - 0.1, cz);
+
+    const wallMat = this.mat({ color: 0xf8fafc, roughness: 0.74 });
+    const tealMat = this.mat({ color: 0x0d9488, roughness: 0.62 });
+    const crossMat = this.mat({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.45, roughness: 0.3 });
+    const woodMat = this.mat({ color: 0x7a4b2a, roughness: 0.52 });
+
+    this.box(root, W, H, 0.24, wallMat, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, wallMat, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, wallMat, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, wallMat, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xffffff, roughness: 0.68 }), cx, fy + H + 0.09, cz);
+
+    // Medical red cross emblem & Triage reception desk
+    this.box(root, 0.9, 0.28, 0.06, crossMat, cx - 4.5, fy + 2.8, cz - D * 0.5 + 0.06);
+    this.box(root, 0.28, 0.9, 0.06, crossMat, cx - 4.5, fy + 2.8, cz - D * 0.5 + 0.06);
+    this.box(root, 6.2, 1.04, 0.92, tealMat, cx - 4.5, fy + 0.52, cz - 4.2);
+    this.collisions.addBox('hosp_triage', cx - 4.5, cz - 4.2, 6.4, 1.05, 1.1, 'prop');
+
+    // Consultation & Recovery Bay partition (east wing) + Hinged Door
+    this.box(root, 0.22, H, 7.6, wallMat, cx + 1.8, fy + H * 0.5, cz - 4.7);
+    this.box(root, 2.2, H, 0.22, wallMat, cx + 2.9, fy + H * 0.5, cz - 0.9);
+    this.box(root, 5.2, H, 0.22, wallMat, cx + 7.9, fy + H * 0.5, cz - 0.9);
+    this.collisions.addBox('hosp_div_w', cx + 1.8, cz - 4.7, 0.3, 7.7, H, 'prop');
+    this.collisions.addBox('hosp_div_s1', cx + 2.9, cz - 0.9, 2.3, 0.3, H, 'prop');
+    this.collisions.addBox('hosp_div_s2', cx + 7.9, cz - 0.9, 5.3, 0.3, H, 'prop');
+    this.addHingedDoor(root, 'hospital_ward', 'Consultation Ward Door', cx + 4.0, fy, cz - 0.9, 1.4, 2.45, 'along_x', -1, 'glass', true);
+
+    // Restable Clean Recovery Bed inside East Ward
+    const bx = cx + 7.4;
+    const bz = cz - 5.2;
+    this.box(root, 2.2, 0.42, 1.45, this.mat({ color: 0xcbd5e1, roughness: 0.4 }), bx, fy + 0.21, bz);
+    this.box(root, 2.08, 0.24, 1.35, this.mat({ color: 0xffffff, roughness: 0.78 }), bx, fy + 0.52, bz);
+    this.box(root, 0.95, 0.26, 1.37, tealMat, bx + 0.45, fy + 0.53, bz);
+    this.collisions.addBox('hosp_bed', bx, bz, 2.3, 1.55, 0.85, 'prop');
+    this.interactables.push({
+      id: 'hosp_recover',
+      x: bx - 1.55,
+      y: fy,
+      z: bz,
+      radius: 1.95,
+      label: 'Receive Triage Check-Up',
+      sublabel: 'Upper Hill Recovery Bed',
+      shortTag: 'Rest',
+      action: {
+        type: 'rest',
+        title: 'Upper Hill General Triage',
+        detail: 'Dr. Kiprop’s clinical team restored your health & stamina to 100%!',
+      },
+    });
+
+    // Skyline window & Patient Waiting Lounge (west-south)
+    const skyTex = createSkylineVistaTexture(this.maxAniso, 'city');
+    this.track(skyTex);
+    this.box(root, 5.4, 2.2, 0.06, this.mat({ map: skyTex, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.5 }), cx - 5.5, fy + 2.0, cz + 2.2);
+    this.box(root, 0.14, 1.8, 4.8, woodMat, cx - 10.2, fy + 0.9, cz + 2.0);
+    this.addSofa(root, cx - 6.6, fy, cz + 2.8, 3.2, Math.PI * 0.5, 0x0f766e, null, 'hosp_sofa', 'Waiting Lounge Bench', 'Upper Hill Hospital');
+
+    this.addPottedTree(root, cx - 8.8, fy, cz - 6.6, 1.0, 0xe2e8f0, true);
+    this.addPottedTree(root, cx + 8.8, fy, cz + 6.4, 1.0, 0xe2e8f0, true);
+    this.addLightSwitch(root, cx + 2.0, fy, cz + D * 0.5 - 0.08, 'north', 'Upper Hill Hospital');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.8, '#ef4444');
+
+    this.addHemi(root, 0xffffff, 0x8fa3ad, 1.48);
+    this.addRoomLight(root, 0xf8fafc, 26, 17, cx - 3.5, fy + H - 0.3, cz - 1.0);
+    this.addRoomLight(root, 0xe0f7f5, 22, 15, cx + 5.6, fy + H - 0.3, cz - 3.6);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'nurse_akinyi',
+      fy,
+      [
+        { x: cx - 5.6, z: cz - 2.6, pauseSec: 5.0, lookYaw: 0 },
+        { x: cx - 3.2, z: cz - 2.6, pauseSec: 4.5, lookYaw: 0 },
+      ],
+      1.05
+    );
+    this.addCatalogIndoorNpc(
+      root,
+      'doc_kiprop',
+      fy,
+      [
+        { x: cx + 4.4, z: cz - 3.4, pauseSec: 6.0, lookYaw: 0.4 },
+        { x: cx + 5.0, z: cz - 5.2, pauseSec: 5.0, lookYaw: -0.6 },
+      ],
+      0.95
+    );
+  }
+
+  // ==================== 16. PARLIAMENT HALL & CIVIC ASSEMBLY ====================
+
+  private buildParliamentHallInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 23.0;
+    const D = 18.0;
+    const H = 5.4;
+
+    const mvuleTex = createWoodFloorTexture(this.maxAniso, ['#6d3d1f', '#5e3217', '#7b4827', '#522911'], 5, 5);
+    this.track(mvuleTex);
+    this.box(root, W, 0.2, D, this.mat({ map: mvuleTex, roughness: 0.42 }), cx, fy - 0.1, cz);
+
+    const creamWall = this.mat({ color: 0xf4efe4, roughness: 0.74 });
+    const greenBaize = this.mat({ color: 0x065f46, roughness: 0.76 });
+    const oakMat = this.mat({ color: 0x4f2b14, roughness: 0.45 });
+    const goldMat = this.mat({ color: 0xeab308, roughness: 0.22, metalness: 0.85 });
+
+    this.box(root, W, H, 0.26, creamWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.13);
+    this.box(root, W, H, 0.26, oakMat, cx, fy + H * 0.5, cz - D * 0.5 - 0.13);
+    this.box(root, 0.26, H, D, creamWall, cx - W * 0.5 - 0.13, fy + H * 0.5, cz);
+    this.box(root, 0.26, H, D, creamWall, cx + W * 0.5 + 0.13, fy + H * 0.5, cz);
+    this.box(root, W, 0.2, D, this.mat({ color: 0xf6f2e8, roughness: 0.76 }), cx, fy + H + 0.1, cz);
+
+    // Speaker's Rostrum & Golden Mace Table at North Center
+    this.box(root, 4.6, 0.35, 2.2, oakMat, cx, fy + 0.175, cz - 6.8);
+    this.box(root, 2.4, 1.15, 0.85, oakMat, cx, fy + 0.9, cz - 6.4);
+    this.cyl(root, 0.07, 0.07, 1.2, 8, goldMat, cx, fy + 1.54, cz - 5.2);
+    this.collisions.addBox('parl_rostrum', cx, cz - 6.6, 4.8, 2.4, 2.0, 'prop');
+    this.interactables.push({
+      id: 'parl_bill',
+      x: cx,
+      y: fy,
+      z: cz - 4.4,
+      radius: 2.2,
+      label: 'Read Order Paper & Zoning Bill',
+      sublabel: 'Parliament Chamber',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: 'Mji Mkuu Heritage & Rezoning Order Paper',
+        detail:
+          'Active parliamentary bill weighing Westlands high-rise tax breaks against co-op protections for Soko Market and Duka Row.',
+      },
+    });
+
+    // West & East Facing Parliamentary Benches (green leather, sittable!)
+    this.addSofa(root, cx - 5.4, fy, cz - 1.2, 4.4, Math.PI * 0.5, 0x065f46, null, 'parl_bench_w', 'Chamber Bench West', 'Parliament Hall');
+    this.addSofa(root, cx + 5.4, fy, cz - 1.2, 4.4, -Math.PI * 0.5, 0x065f46, null, 'parl_bench_e', 'Chamber Bench East', 'Parliament Hall');
+    this.box(root, 5.2, 0.04, 7.2, greenBaize, cx, fy + 0.02, cz - 1.2);
+
+    // Clerk's Archive Wing (North-East) with Hinged Oak Door
+    this.addHingedDoor(root, 'parliament_committee', 'Committee Room Door', cx + 7.2, fy, cz - 6.0, 1.45, 2.55, 'along_x', 1, 'carved_teak', false);
+
+    this.addPottedTree(root, cx - 9.4, fy, cz - 7.0, 1.1, 0x78350f, true);
+    this.addPottedTree(root, cx + 9.4, fy, cz - 7.0, 1.1, 0x78350f, true);
+    this.addPendantLamp(root, cx, fy + H, cz - 1.2, 1.15, 0xd9a441, 0xffe4a8, 0.42);
+    this.addPendantLamp(root, cx - 5.4, fy + H, cz - 1.2, 1.05, 0xd9a441, 0xffe4a8, 0.28);
+    this.addPendantLamp(root, cx + 5.4, fy + H, cz - 1.2, 1.05, 0xd9a441, 0xffe4a8, 0.28);
+    this.addLightSwitch(root, cx + 2.2, fy, cz + D * 0.5 - 0.08, 'north', 'Parliament Hall');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 3.0, '#eab308');
+
+    this.addHemi(root, 0xfff8ed, 0x7c6244, 1.42);
+    this.addRoomLight(root, 0xffe8b8, 28, 18, cx, fy + H - 0.5, cz - 1.6);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'speaker_omondi',
+      fy,
+      [
+        { x: cx, z: cz - 3.6, pauseSec: 6.0, lookYaw: 0 },
+        { x: cx - 1.8, z: cz - 3.6, pauseSec: 4.5, lookYaw: 0.4 },
+      ],
+      1.0
+    );
+  }
+
+  // ==================== 17. MJI MKUU UNIVERSITY HALL & LIBRARY ====================
+
+  private buildUniversityHallInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 23.0;
+    const D = 17.2;
+    const H = 4.6;
+
+    const timberTex = createWoodFloorTexture(this.maxAniso, ['#9c6f44', '#8b5e35', '#aa7c50', '#7c512a'], 5, 4);
+    this.track(timberTex);
+    this.box(root, W, 0.2, D, this.mat({ map: timberTex, roughness: 0.5 }), cx, fy - 0.1, cz);
+
+    const wallCream = this.mat({ color: 0xf4f1ea, roughness: 0.78 });
+    const pineMat = this.mat({ color: 0x6f4321, roughness: 0.48 });
+    const slateBoard = this.mat({ color: 0x064e3b, roughness: 0.72 });
+
+    this.box(root, W, H, 0.24, wallCream, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, wallCream, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, wallCream, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, wallCream, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xf8f6f1, roughness: 0.76 }), cx, fy + H + 0.09, cz);
+
+    // Lecture Blackboard & Lectern (North)
+    this.box(root, 8.2, 2.2, 0.08, slateBoard, cx, fy + 2.25, cz - D * 0.5 + 0.06);
+    const boardSign = createSignTexture(
+      this.maxAniso,
+      '#064e3b',
+      'URBAN TRANSIT ECONOMICS',
+      'NGANYA CO-OPS · RAIL CORRIDORS · CIVIC CHARTERS',
+      '#ecfdf5',
+      '#34d399',
+      768,
+      200
+    );
+    this.track(boardSign);
+    this.box(root, 7.6, 1.9, 0.09, this.mat({ map: boardSign, roughness: 0.65 }), cx, fy + 2.25, cz - D * 0.5 + 0.08);
+    this.box(root, 1.6, 1.08, 0.85, pineMat, cx, fy + 0.54, cz - 5.8);
+    this.collisions.addBox('uni_lectern', cx, cz - 5.8, 1.75, 0.95, 1.2, 'prop');
+    this.interactables.push({
+      id: 'uni_archive_brief',
+      x: cx,
+      y: fy,
+      z: cz - 4.5,
+      radius: 1.9,
+      label: 'Read Transit Research Archive',
+      sublabel: 'University Lecture Hall',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: 'Mji Mkuu Matatu & Rail Research Paper',
+        detail:
+          'Department study documenting how Mji Mkuu’s owner-operated co-op routes outperform speculative private monopolies.',
+      },
+    });
+
+    // Timber Bookshelves lining East & West Walls
+    for (const side of [-1, 1] as const) {
+      this.box(root, 0.85, 2.8, 8.8, pineMat, cx + side * 10.6, fy + 1.4, cz - 1.2);
+      this.collisions.addBox(`uni_shelf_${side}`, cx + side * 10.6, cz - 1.2, 1.0, 9.0, 2.8, 'prop');
+    }
+
+    // Lecture Seminar Seating Benches (West & East rows, clean wide central aisle)
+    this.addSofa(root, cx - 4.6, fy, cz + 0.2, 3.6, Math.PI, 0x334155, null, 'uni_bench_w', 'Seminar Bench A', 'University Hall');
+    this.addSofa(root, cx + 4.6, fy, cz + 0.2, 3.6, Math.PI, 0x334155, null, 'uni_bench_e', 'Seminar Bench B', 'University Hall');
+
+    this.addHingedDoor(root, 'uni_archive', 'Library Stacks Door', cx + 7.4, fy, cz - 6.4, 1.4, 2.45, 'along_x', 1, 'wood', false);
+    this.addPottedTree(root, cx - 9.2, fy, cz + 6.4, 0.95, 0xc27a48, true);
+    this.addPendantLamp(root, cx - 4.2, fy + H, cz - 0.6, 0.9, 0x065f46, 0xffe8c2, 0.28);
+    this.addPendantLamp(root, cx + 4.2, fy + H, cz - 0.6, 0.9, 0x065f46, 0xffe8c2, 0.28);
+    this.addLightSwitch(root, cx + 2.0, fy, cz + D * 0.5 - 0.08, 'north', 'University Hall');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.8, '#10b981');
+
+    this.addHemi(root, 0xfff8ee, 0x7b6d58, 1.42);
+    this.addRoomLight(root, 0xfff3de, 26, 17, cx, fy + H - 0.4, cz - 1.0);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'prof_mutua',
+      fy,
+      [
+        { x: cx - 1.4, z: cz - 4.3, pauseSec: 5.5, lookYaw: 0 },
+        { x: cx + 1.8, z: cz - 4.3, pauseSec: 5.0, lookYaw: 0 },
+      ],
+      1.05
+    );
+    this.addCatalogIndoorNpc(
+      root,
+      'mall_s2',
+      fy,
+      [{ x: cx + 4.6, z: cz + 0.2, pauseSec: 99, lookYaw: Math.PI, sit: true }],
+      0
+    );
+  }
+
+  // ==================== 18. BENGA NIGHT TERRACE & LIVE LOUNGE ====================
+
+  private buildBengaTerraceInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 19.0;
+    const D = 15.0;
+    const H = 4.4;
+
+    const basaltFloor = createTiledFloorTexture(this.maxAniso, '#1c1f26', '#252932', '#111318', 4, 6, 5);
+    this.track(basaltFloor);
+    this.box(root, W, 0.2, D, this.mat({ map: basaltFloor, roughness: 0.34, metalness: 0.14 }), cx, fy - 0.1, cz);
+
+    const loungeWall = this.mat({ color: 0x181822, roughness: 0.65 });
+    const stageWood = this.mat({ color: 0x4b2a17, roughness: 0.48 });
+    const neonPink = this.mat({ color: 0xf472b6, emissive: 0xec4899, emissiveIntensity: 1.5, roughness: 0.2 });
+    const neonCyan = this.mat({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.4, roughness: 0.2 });
+    this.emissives.push({ mat: neonPink, baseIntensity: 1.5 }, { mat: neonCyan, baseIntensity: 1.4 });
+
+    this.box(root, W, H, 0.24, loungeWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, loungeWall, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, loungeWall, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, loungeWall, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0x11131a, roughness: 0.72 }), cx, fy + H + 0.09, cz);
+
+    // Neon Light Strips & Stage Platform + DJ Deck (North-West)
+    this.box(root, W - 2.0, 0.08, 0.08, neonPink, cx, fy + H - 0.25, cz - D * 0.5 + 0.14);
+    this.box(root, 7.4, 0.38, 3.6, stageWood, cx - 3.6, fy + 0.19, cz - 4.8);
+    this.box(root, 2.4, 0.95, 0.9, this.mat({ color: 0x111827, roughness: 0.3 }), cx - 3.6, fy + 0.85, cz - 4.5);
+    this.box(root, 7.6, 0.08, 0.08, neonCyan, cx - 3.6, fy + 0.38, cz - 3.02);
+    this.collisions.addBox('benga_stage', cx - 3.6, cz - 4.8, 7.6, 3.8, 1.4, 'prop');
+    this.interactables.push({
+      id: 'benga_setlist',
+      x: cx - 3.6,
+      y: fy,
+      z: cz - 2.1,
+      radius: 2.1,
+      label: 'Check Live Benga Setlist',
+      sublabel: 'DJ Shiku Booth',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: "Benga Terrace Tonight",
+        detail:
+          'Live vinyl & electric guitar Benga classics curated by DJ Shiku — hub for Mji Mkuu creatives.',
+      },
+    });
+
+    // Illuminated Cocktail & Grill Bar (East side)
+    this.box(root, 1.0, 1.06, 6.4, stageWood, cx + 6.4, fy + 0.53, cz - 1.2);
+    this.box(root, 1.15, 0.08, 6.6, neonCyan, cx + 6.4, fy + 1.08, cz - 1.2);
+    this.collisions.addBox('benga_bar', cx + 6.4, cz - 1.2, 1.25, 6.7, 1.2, 'prop');
+    this.interactables.push({
+      id: 'benga_bar_shop',
+      x: cx + 4.9,
+      y: fy,
+      z: cz - 1.2,
+      radius: 2.2,
+      label: 'Order Drinks & Nyama Bites',
+      sublabel: 'Benga Lounge Bar',
+      shortTag: 'Eat',
+      action: { type: 'shop', tab: 'restaurant', title: 'Benga Terrace Refreshments' },
+    });
+
+    // VIP Velvet Lounge Booths (South-West)
+    this.addSofa(root, cx - 5.4, fy, cz + 2.4, 3.2, Math.PI * 0.5, 0x831843, null, 'benga_vip', 'VIP Velvet Booth', 'Benga Terrace');
+
+    this.addPottedTree(root, cx + 7.4, fy, cz - 5.8, 0.95, 0x1e293b, true);
+    this.addLightSwitch(root, cx + 1.9, fy, cz + D * 0.5 - 0.08, 'north', 'Benga Terrace');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.6, '#f472b6');
+
+    this.addHemi(root, 0xffe4f6, 0x38bdf8, 1.15);
+    this.addRoomLight(root, 0xf472b6, 22, 16, cx - 3.6, fy + H - 0.35, cz - 3.4, 0xf472b6, 0xc026d3);
+    this.addRoomLight(root, 0x38bdf8, 20, 15, cx + 4.4, fy + H - 0.35, cz + 0.6, 0x38bdf8, 0x2563eb);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'dj_shiku',
+      fy,
+      [
+        { x: cx - 3.2, z: cz - 2.3, pauseSec: 5.5, lookYaw: 0 },
+        { x: cx - 1.2, z: cz - 1.8, pauseSec: 4.5, lookYaw: 0.35 },
+      ],
+      1.15
+    );
+  }
+
+  // ==================== 19. CENTRAL STATION GRAND CONCOURSE ====================
+
+  private buildStationConcourseInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 21.0;
+    const D = 15.2;
+    const H = 4.9;
+
+    const stoneTex = createTiledFloorTexture(this.maxAniso, '#d4cec4', '#c5beb2', '#8f877b', 4, 6, 4);
+    this.track(stoneTex);
+    this.box(root, W, 0.2, D, this.mat({ map: stoneTex, roughness: 0.4 }), cx, fy - 0.1, cz);
+
+    const concWall = this.mat({ color: 0xf1ece3, roughness: 0.72 });
+    const railNavy = this.mat({ color: 0x0f172a, roughness: 0.45 });
+    const brassMat = this.mat({ color: 0xe59a24, roughness: 0.26, metalness: 0.8 });
+
+    this.box(root, W, H, 0.24, concWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, concWall, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, concWall, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, concWall, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xe2e8f0, roughness: 0.7 }), cx, fy + H + 0.09, cz);
+
+    // Glowing Metro-Rail Timetable Board (North Wall)
+    const boardTex = createSignTexture(
+      this.maxAniso,
+      '#0f172a',
+      'METRO-RAIL DEPARTURES',
+      'PWANI · WESTGATE · MKIA · KAREN · ENTERPRISE',
+      '#fbbf24',
+      '#38bdf8',
+      768,
+      200
+    );
+    this.track(boardTex);
+    this.box(root, 8.2, 2.1, 0.12, this.mat({ map: boardTex, emissive: 0x38bdf8, emissiveMap: boardTex, emissiveIntensity: 0.42 }), cx, fy + 2.95, cz - D * 0.5 + 0.08);
+    this.interactables.push({
+      id: 'concourse_timetable',
+      x: cx,
+      y: fy,
+      z: cz - 5.2,
+      radius: 2.2,
+      label: 'Read Live Rail Schedule',
+      sublabel: 'Central Grand Concourse',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: 'Mji Mkuu Metro-Rail Loop',
+        detail:
+          'Direct trains depart upstairs on Platform 1 serving Central Grand, Westgate, MKIA, Karen-Ridge, Pwani Coast & Enterprise.',
+      },
+    });
+
+    // Ticket & Refreshment Kiosk (East wing)
+    this.box(root, 1.2, 1.05, 5.4, railNavy, cx + 7.2, fy + 0.525, cz - 1.2);
+    this.box(root, 1.32, 0.08, 5.5, brassMat, cx + 7.2, fy + 1.08, cz - 1.2);
+    this.collisions.addBox('concourse_kiosk', cx + 7.2, cz - 1.2, 1.4, 5.6, 1.2, 'prop');
+    this.interactables.push({
+      id: 'concourse_snack_shop',
+      x: cx + 5.6,
+      y: fy,
+      z: cz - 1.2,
+      radius: 2.1,
+      label: 'Buy Traveller Chai & Mandazi',
+      sublabel: 'Concourse Express Kiosk',
+      shortTag: 'Eat',
+      action: { type: 'shop', tab: 'restaurant', title: 'Concourse Express' },
+    });
+
+    // Commuter Waiting Benches (West side)
+    this.addSofa(root, cx - 6.0, fy, cz - 0.6, 3.6, Math.PI * 0.5, 0x1e3a5f, null, 'concourse_bench_w', 'Commuter Waiting Bench', 'Central Concourse');
+
+    this.addPottedTree(root, cx - 8.4, fy, cz - 5.8, 1.0, 0x334155, true);
+    this.addLightSwitch(root, cx + 2.1, fy, cz + D * 0.5 - 0.08, 'north', 'Central Concourse');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.8, '#f59e0b');
+
+    this.addHemi(root, 0xfff8ec, 0x7c746a, 1.44);
+    this.addRoomLight(root, 0xfff1d6, 26, 17, cx, fy + H - 0.4, cz - 1.0);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'station_master_otieno',
+      fy,
+      [
+        { x: cx - 1.4, z: cz - 2.6, pauseSec: 5.5, lookYaw: 0 },
+        { x: cx + 2.4, z: cz - 2.6, pauseSec: 4.5, lookYaw: 0 },
+      ],
+      1.15
+    );
+  }
+
+  // ==================== 20. MKIA INTERNATIONAL AIRPORT TERMINAL 1 ====================
+
+  private buildAirportTerminalInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 25.0;
+    const D = 17.2;
+    const H = 5.2;
+
+    const terrazzoTex = createTiledFloorTexture(this.maxAniso, '#dfe7ee', '#cfd9e3', '#9aaab8', 4, 7, 5);
+    this.track(terrazzoTex);
+    this.box(root, W, 0.2, D, this.mat({ map: terrazzoTex, roughness: 0.28, metalness: 0.06 }), cx, fy - 0.1, cz);
+
+    const wallMat = this.mat({ color: 0xf1f5f9, roughness: 0.7 });
+    const aeroBlue = this.mat({ color: 0x0369a1, roughness: 0.42 });
+
+    this.box(root, W, H, 0.26, wallMat, cx, fy + H * 0.5, cz + D * 0.5 + 0.13);
+    this.box(root, 0.26, H, D, wallMat, cx - W * 0.5 - 0.13, fy + H * 0.5, cz);
+    this.box(root, 0.26, H, D, wallMat, cx + W * 0.5 + 0.13, fy + H * 0.5, cz);
+    this.box(root, W, 0.2, D, this.mat({ color: 0xf8fafc, roughness: 0.72 }), cx, fy + H + 0.1, cz);
+
+    // Expansive North Runway Panorama Window + SafariWings Check-In Desk
+    const skyTex = createSkylineVistaTexture(this.maxAniso, 'city');
+    this.track(skyTex);
+    this.box(root, W - 1.2, H - 0.8, 0.08, this.mat({ map: skyTex, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.52 }), cx, fy + H * 0.52, cz - D * 0.5 - 0.04);
+    this.box(root, W, 0.9, 0.22, wallMat, cx, fy + 0.45, cz - D * 0.5);
+
+    const gateTex = createSignTexture(
+      this.maxAniso,
+      '#0c4a6e',
+      'SAFARIWINGS · GATE A1',
+      'DIRECT CHARTERS · MKIA <-> PWANI COAST',
+      '#ffffff',
+      '#38bdf8',
+      768,
+      200
+    );
+    this.track(gateTex);
+    this.box(root, 7.6, 1.85, 0.1, this.mat({ map: gateTex, roughness: 0.35 }), cx, fy + 3.4, cz - D * 0.5 + 0.15);
+
+    this.box(root, 6.4, 1.04, 1.0, aeroBlue, cx + 4.4, fy + 0.52, cz - 4.6);
+    this.collisions.addBox('mkia_checkin', cx + 4.4, cz - 4.6, 6.6, 1.2, 1.2, 'prop');
+    this.interactables.push({
+      id: 'mkia_gate_info',
+      x: cx + 4.4,
+      y: fy,
+      z: cz - 3.1,
+      radius: 2.2,
+      label: 'Check Charter Flight Board',
+      sublabel: 'MKIA Gate A1',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: 'SafariWings Runway Operations',
+        detail:
+          'Charter Cessna and helicopter pads sit just outside Terminal 1 on Apron Alpha for fast flights to Pwani Regional Airstrip.',
+      },
+    });
+
+    // Duty-Free Boutique Counter (West wing)
+    this.box(root, 1.1, 1.05, 5.2, aeroBlue, cx - 9.2, fy + 0.525, cz - 1.2);
+    this.collisions.addBox('mkia_dutyfree', cx - 9.2, cz - 1.2, 1.3, 5.4, 1.2, 'prop');
+    this.interactables.push({
+      id: 'mkia_shop',
+      x: cx - 7.6,
+      y: fy,
+      z: cz - 1.2,
+      radius: 2.2,
+      label: 'Browse MKIA Duty-Free Apparel',
+      sublabel: 'Terminal 1 Galleria',
+      shortTag: 'Shop',
+      action: { type: 'shop', tab: 'wardrobe', title: 'MKIA Duty-Free Boutique' },
+    });
+
+    this.addHingedDoor(root, 'mkia_gate', 'Jetbridge Crew Door', cx - 4.2, fy, cz - 6.8, 1.5, 2.55, 'along_x', 1, 'glass', false);
+    this.addSofa(root, cx - 4.8, fy, cz + 2.0, 3.6, Math.PI, 0x0284c7, null, 'mkia_lounge', 'Departures Gate Seating', 'MKIA Terminal 1');
+
+    this.addPottedTree(root, cx + 10.2, fy, cz + 5.8, 1.1, 0xe2e8f0, true);
+    this.addLightSwitch(root, cx + 2.2, fy, cz + D * 0.5 - 0.08, 'north', 'MKIA Terminal 1');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 3.0, '#38bdf8');
+
+    this.addHemi(root, 0xf8fbff, 0x7c8b99, 1.46);
+    this.addRoomLight(root, 0xf0f9ff, 28, 18, cx, fy + H - 0.4, cz - 1.0);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'pilot_asha',
+      fy,
+      [
+        { x: cx + 2.8, z: cz - 2.9, pauseSec: 5.5, lookYaw: 0 },
+        { x: cx + 5.6, z: cz - 2.9, pauseSec: 4.5, lookYaw: -0.25 },
+      ],
+      1.1
+    );
+  }
+
+  // ==================== 21. SAVANNA GRAND HOTEL ====================
+
+  private buildSavannaHotelInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 18.0;
+    const D = 15.0;
+    const H = 4.3;
+
+    const marbleTex = createTiledFloorTexture(this.maxAniso, '#ece4d5', '#dfd5c3', '#a69984', 4, 5, 4, true);
+    this.track(marbleTex);
+    this.box(root, W, 0.2, D, this.mat({ map: marbleTex, roughness: 0.26, metalness: 0.08 }), cx, fy - 0.1, cz);
+
+    const wallMat = this.mat({ color: 0xf7f2e9, roughness: 0.74 });
+    const teakMat = this.mat({ color: 0x62391b, roughness: 0.44 });
+    const brassMat = this.mat({ color: 0xeab308, roughness: 0.24, metalness: 0.85 });
+
+    this.box(root, W, H, 0.24, wallMat, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, wallMat, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, wallMat, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, wallMat, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0xf8f5ef, roughness: 0.76 }), cx, fy + H + 0.09, cz);
+
+    // Reception Concierge Counter (West-North)
+    this.box(root, 5.2, 1.05, 0.92, teakMat, cx - 3.6, fy + 0.525, cz - 4.2);
+    this.box(root, 5.32, 0.08, 1.04, brassMat, cx - 3.6, fy + 1.09, cz - 4.2);
+    this.collisions.addBox('sav_concierge_desk', cx - 3.6, cz - 4.2, 5.4, 1.1, 1.15, 'prop');
+
+    // Savanna Bistro Refreshment Corner (South-West)
+    this.box(root, 1.1, 1.04, 3.8, teakMat, cx - 7.4, fy + 0.52, cz + 2.4);
+    this.collisions.addBox('sav_bistro', cx - 7.4, cz + 2.4, 1.25, 4.0, 1.15, 'prop');
+    this.interactables.push({
+      id: 'sav_bistro_order',
+      x: cx - 5.9,
+      y: fy,
+      z: cz + 2.4,
+      radius: 2.0,
+      label: 'Dine at Savanna Bistro',
+      sublabel: 'Savanna Grand Hotel',
+      shortTag: 'Eat',
+      action: { type: 'shop', tab: 'restaurant', title: 'Savanna Grand Bistro' },
+    });
+
+    // VIP Guest Suite (East Wing with Carved Teak Hinged Door & Restable King Bed)
+    this.box(root, 0.22, H, 6.2, wallMat, cx + 1.6, fy + H * 0.5, cz - 4.4);
+    this.box(root, 2.2, H, 0.22, wallMat, cx + 2.7, fy + H * 0.5, cz - 1.3);
+    this.box(root, 3.4, H, 0.22, wallMat, cx + 7.3, fy + H * 0.5, cz - 1.3);
+    this.collisions.addBox('sav_suite_w', cx + 1.6, cz - 4.4, 0.3, 6.3, H, 'prop');
+    this.collisions.addBox('sav_suite_s1', cx + 2.7, cz - 1.3, 2.3, 0.3, H, 'prop');
+    this.collisions.addBox('sav_suite_s2', cx + 7.3, cz - 1.3, 3.5, 0.3, H, 'prop');
+    this.addHingedDoor(root, 'savanna_suite', 'Savanna VIP Suite Door', cx + 3.9, fy, cz - 1.3, 1.4, 2.45, 'along_x', -1, 'carved_teak', true);
+
+    this.box(root, 2.3, 0.44, 1.9, teakMat, cx + 6.4, fy + 0.22, cz - 4.8);
+    this.box(root, 2.18, 0.26, 1.8, this.mat({ color: 0xfbf9f4, roughness: 0.84 }), cx + 6.4, fy + 0.52, cz - 4.8);
+    this.collisions.addBox('sav_bed', cx + 6.4, cz - 4.8, 2.4, 2.0, 0.9, 'prop');
+    this.interactables.push({
+      id: 'sav_rest',
+      x: cx + 4.4,
+      y: fy,
+      z: cz - 4.8,
+      radius: 2.0,
+      label: 'Rest in Savanna VIP Suite',
+      sublabel: 'Savanna Grand Hotel',
+      shortTag: 'Rest',
+      action: {
+        type: 'rest',
+        title: 'Savanna Grand Executive Suite',
+        detail: 'Rested in Westgate luxury — health & stamina restored to 100%!',
+      },
+    });
+
+    const pillowTex = createMudclothPatternTexture(this.maxAniso, '#451a03', '#fef3c7', '#eab308', 2, 2);
+    this.track(pillowTex);
+    this.addSofa(root, cx - 2.6, fy, cz + 1.8, 3.2, Math.PI, 0x78350f, pillowTex, 'sav_sofa', 'Lobby Lounge Sofa', 'Savanna Grand Hotel');
+
+    this.addPottedTree(root, cx + 7.2, fy, cz + 5.2, 1.05, 0xe7e0d4, true);
+    this.addPendantLamp(root, cx - 3.0, fy + H, cz - 1.0, 0.95, 0xd9a441, 0xffe4a8, 0.32);
+    this.addLightSwitch(root, cx + 1.9, fy, cz + D * 0.5 - 0.08, 'north', 'Savanna Grand Hotel');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.6, '#facc15');
+
+    this.addHemi(root, 0xfff8ed, 0x8b775c, 1.42);
+    this.addRoomLight(root, 0xffe8c2, 24, 16, cx - 2.4, fy + H - 0.4, cz - 1.2);
+    this.addRoomLight(root, 0xfff0d4, 18, 14, cx + 5.5, fy + H - 0.4, cz - 4.0);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'concierge_mwangi',
+      fy,
+      [
+        { x: cx - 3.6, z: cz - 2.3, pauseSec: 5.5, lookYaw: 0 },
+        { x: cx - 1.2, z: cz - 2.3, pauseSec: 4.5, lookYaw: 0 },
+      ],
+      1.0
+    );
+    this.addCatalogIndoorNpc(
+      root,
+      'hotel_guest',
+      fy,
+      [{ x: cx - 2.6, z: cz + 1.8, pauseSec: 99, lookYaw: Math.PI, sit: true }],
+      0
+    );
+  }
+
+  // ==================== 22. PRISM TOWER · MBELE EXECUTIVE SUITE ====================
+
+  private buildPrismMbeleOfficeInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 21.0;
+    const D = 16.0;
+    const H = 4.5;
+
+    const onyxTex = createTiledFloorTexture(this.maxAniso, '#1e242d', '#28303b', '#13171d', 4, 6, 5, true);
+    this.track(onyxTex);
+    this.box(root, W, 0.2, D, this.mat({ map: onyxTex, roughness: 0.24, metalness: 0.16 }), cx, fy - 0.1, cz);
+
+    const charcoalWall = this.mat({ color: 0x1e293b, roughness: 0.55 });
+    const walnutMat = this.mat({ color: 0x4f2c16, roughness: 0.42 });
+    const goldMat = this.mat({ color: 0xf59e0b, roughness: 0.22, metalness: 0.85 });
+
+    this.box(root, W, H, 0.24, charcoalWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, 0.24, H, D, charcoalWall, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, charcoalWall, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.18, D, this.mat({ color: 0x0f172a, roughness: 0.65 }), cx, fy + H + 0.09, cz);
+
+    // Panoramic Upper Hill Diagrid Skyline Curtain Wall (North)
+    const skyTex = createSkylineVistaTexture(this.maxAniso, 'city');
+    this.track(skyTex);
+    this.box(root, W - 0.8, H - 0.6, 0.08, this.mat({ map: skyTex, emissive: 0xffffff, emissiveMap: skyTex, emissiveIntensity: 0.58 }), cx, fy + H * 0.52, cz - D * 0.5 - 0.04);
+    for (let mx = -8.0; mx <= 8.0; mx += 4.0) {
+      this.box(root, 0.14, H, 0.16, goldMat, cx + mx, fy + H * 0.5, cz - D * 0.5 + 0.06);
+    }
+
+    // Illuminated Architectural Scale Model Table (Center-West)
+    this.box(root, 3.8, 0.86, 2.2, walnutMat, cx - 4.4, fy + 0.43, cz - 1.6);
+    this.box(root, 3.4, 0.12, 1.8, this.mat({ color: 0x0f172a, roughness: 0.3 }), cx - 4.4, fy + 0.92, cz - 1.6);
+    for (let tx = -1.2; tx <= 1.2; tx += 0.6) {
+      const hTower = 0.22 + (Math.abs(tx) < 0.7 ? 0.36 : 0.16);
+      this.box(root, 0.32, hTower, 0.32, this.mat({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.55 }), cx - 4.4 + tx, fy + 0.98 + hTower * 0.5, cz - 1.6);
+    }
+    this.collisions.addBox('prism_model', cx - 4.4, cz - 1.6, 4.0, 2.4, 1.4, 'prop');
+    this.interactables.push({
+      id: 'prism_masterplan',
+      x: cx - 4.4,
+      y: fy,
+      z: cz + 0.4,
+      radius: 2.1,
+      label: 'Inspect Westlands Scale Model',
+      sublabel: 'Mbele Developments',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: 'Acacia & Westlands Crown Blueprint',
+        detail:
+          'Victor Mbele’s glass-tower redevelopment plan proposing high-rise transit hubs across Mji Mkuu’s traditional market belt.',
+      },
+    });
+
+    // Executive Desk + Conference Sofa (East side) + Hinged Private Study Door
+    this.box(root, 3.4, 0.82, 1.3, walnutMat, cx + 4.8, fy + 0.41, cz - 4.8);
+    this.collisions.addBox('prism_exec_desk', cx + 4.8, cz - 4.8, 3.6, 1.5, 1.0, 'prop');
+    this.addHingedDoor(root, 'prism_vault', 'Executive Vault Door', cx + 7.2, fy, cz - 2.2, 1.4, 2.45, 'along_x', 1, 'glass', false);
+    this.addSofa(root, cx + 5.2, fy, cz + 2.2, 3.4, Math.PI, 0x451a03, null, 'prism_sofa', 'Boardroom Sofa', 'Prism Mbele Suite');
+
+    this.addPottedTree(root, cx - 8.6, fy, cz + 5.4, 1.05, 0x334155, true);
+    this.addPendantLamp(root, cx - 4.4, fy + H, cz - 1.6, 0.95, 0xd9a441, 0xffe4a8, 0.34);
+    this.addPendantLamp(root, cx + 4.8, fy + H, cz - 3.8, 0.95, 0xd9a441, 0xffe4a8, 0.3);
+    this.addLightSwitch(root, cx + 2.0, fy, cz + D * 0.5 - 0.08, 'north', 'Prism Executive Suite');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.8, '#22d3ee');
+
+    this.addHemi(root, 0xe0f2fe, 0x475569, 1.36);
+    this.addRoomLight(root, 0xffebc6, 24, 16, cx + 3.2, fy + H - 0.4, cz - 2.6);
+    this.addRoomLight(root, 0xcffafe, 20, 15, cx - 4.4, fy + H - 0.4, cz - 1.2);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'victor',
+      fy,
+      [
+        { x: cx + 2.2, z: cz - 3.6, pauseSec: 6.0, lookYaw: 0 },
+        { x: cx - 1.5, z: cz - 2.2, pauseSec: 5.0, lookYaw: -0.6 },
+      ],
+      1.0
+    );
+  }
+
+  // ==================== 23. NATIONAL MUSEUM OF MJI MKUU ====================
+
+  private buildNationalMuseumInterior(
+    root: THREE.Group,
+    door: InteriorDoorInfo,
+    cx: number,
+    fy: number,
+    cz: number
+  ): void {
+    const W = 21.0;
+    const D = 15.6;
+    const H = 5.0;
+
+    const basaltTex = createTiledFloorTexture(this.maxAniso, '#d6ccbc', '#c8bdac', '#968b7a', 4, 6, 4);
+    this.track(basaltTex);
+    this.box(root, W, 0.2, D, this.mat({ map: basaltTex, roughness: 0.54 }), cx, fy - 0.1, cz);
+
+    const limestoneWall = this.mat({ color: 0xf4eee2, roughness: 0.78 });
+    const ebonyWood = this.mat({ color: 0x3b2416, roughness: 0.48 });
+    const glassMat = this.mat({ color: 0xdbeafe, roughness: 0.08, transparent: true, opacity: 0.36 });
+    const goldMat = this.mat({ color: 0xd97706, roughness: 0.28, metalness: 0.8 });
+
+    this.box(root, W, H, 0.24, limestoneWall, cx, fy + H * 0.5, cz + D * 0.5 + 0.12);
+    this.box(root, W, H, 0.24, limestoneWall, cx, fy + H * 0.5, cz - D * 0.5 - 0.12);
+    this.box(root, 0.24, H, D, limestoneWall, cx - W * 0.5 - 0.12, fy + H * 0.5, cz);
+    this.box(root, 0.24, H, D, limestoneWall, cx + W * 0.5 + 0.12, fy + H * 0.5, cz);
+    this.box(root, W, 0.2, D, this.mat({ color: 0xf5f1e6, roughness: 0.76 }), cx, fy + H + 0.1, cz);
+
+    // Central Illuminated Heritage Vitrine & Brass Railway Artifact Plinth
+    this.box(root, 2.8, 0.96, 2.2, ebonyWood, cx, fy + 0.48, cz - 1.6);
+    this.box(root, 2.4, 1.35, 1.8, glassMat, cx, fy + 1.62, cz - 1.6);
+    this.cyl(root, 0.38, 0.46, 0.72, 12, goldMat, cx, fy + 1.32, cz - 1.6);
+    this.collisions.addBox('mus_vitrine_c', cx, cz - 1.6, 3.0, 2.4, 2.4, 'prop');
+    this.interactables.push({
+      id: 'mus_exhibits',
+      x: cx,
+      y: fy,
+      z: cz + 0.5,
+      radius: 2.3,
+      label: 'Examine National Heritage Rotunda',
+      sublabel: 'National Museum of Mji Mkuu',
+      shortTag: 'Info',
+      action: {
+        type: 'info',
+        title: 'Rift Valley, Maritime Dhow & 1984 Co-op Archive',
+        detail:
+          'Preserves Rift Valley obsidian tools, Swahili brass astrolabes, and founding records of Mji Mkuu’s family-run transport co-ops.',
+      },
+    });
+
+    // Side Display Pedestals (West & East)
+    this.box(root, 1.8, 1.0, 4.4, ebonyWood, cx - 6.6, fy + 0.5, cz - 2.2);
+    this.box(root, 1.5, 1.2, 4.0, glassMat, cx - 6.6, fy + 1.6, cz - 2.2);
+    this.collisions.addBox('mus_vitrine_w', cx - 6.6, cz - 2.2, 2.0, 4.6, 2.2, 'prop');
+
+    this.box(root, 1.8, 1.0, 4.4, ebonyWood, cx + 6.6, fy + 0.5, cz - 2.2);
+    this.box(root, 1.5, 1.2, 4.0, glassMat, cx + 6.6, fy + 1.6, cz - 2.2);
+    this.collisions.addBox('mus_vitrine_e', cx + 6.6, cz - 2.2, 2.0, 4.6, 2.2, 'prop');
+
+    this.addHingedDoor(root, 'museum_archive', 'Curator Conservation Room', cx + 6.4, fy, cz - 6.2, 1.45, 2.45, 'along_x', 1, 'carved_teak', false);
+    this.addSofa(root, cx - 5.0, fy, cz + 2.8, 3.0, Math.PI, 0x78350f, null, 'mus_bench', 'Rotunda Viewing Bench', 'National Museum');
+
+    this.addPottedTree(root, cx + 8.4, fy, cz + 5.2, 1.05, 0xc77d4b, true);
+    this.addPendantLamp(root, cx, fy + H, cz - 1.6, 1.05, 0xd9a441, 0xffe8ba, 0.36);
+    this.addLightSwitch(root, cx + 2.0, fy, cz + D * 0.5 - 0.08, 'north', 'National Museum');
+    this.addExitPortal(root, door, cx, fy, cz + D * 0.5, 2.8, '#f59e0b');
+
+    this.addHemi(root, 0xfff8ed, 0x8b7b63, 1.44);
+    this.addRoomLight(root, 0xffe9c6, 26, 17, cx, fy + H - 0.4, cz - 1.6);
+
+    this.addCatalogIndoorNpc(
+      root,
+      'curator_nyambura',
+      fy,
+      [
+        { x: cx - 3.0, z: cz - 1.6, pauseSec: 5.5, lookYaw: 0.45 },
+        { x: cx - 3.0, z: cz - 3.8, pauseSec: 5.0, lookYaw: 0 },
+      ],
+      1.0
+    );
   }
 }

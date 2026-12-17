@@ -4,7 +4,12 @@ import { CollisionSystem } from '../physics/CollisionSystem';
 import type { DistrictId } from '../types';
 import { EXPRESSWAY_DECK_Y, SIDEWALK_HEIGHT } from './CityData';
 import type { DistrictChunk } from './DistrictExpansionBuilder';
-import { type ArchMaterials, addDrainagePipes } from './ArchitecturalFacadeHelper';
+import {
+  type AnimatedEntranceRegistry,
+  type ArchMaterials,
+  addDrainagePipes,
+  buildAnimatedEntranceAssembly,
+} from './ArchitecturalFacadeHelper';
 import { createSignTexture, type TextureLibrary } from './ProceduralTextures';
 
 export interface NairobiExpansionResult {
@@ -34,7 +39,8 @@ export function buildNairobiExpansion(
   yellowLineMat: THREE.Material,
   steelMat: THREE.Material,
   darkMetalMat: THREE.Material,
-  warmGlowMat: THREE.Material
+  warmGlowMat: THREE.Material,
+  entrances?: AnimatedEntranceRegistry
 ): NairobiExpansionResult {
   const group = new THREE.Group();
   group.name = 'NairobiExpansion';
@@ -952,6 +958,23 @@ export function buildNairobiExpansion(
       ch.coreGroup.add(g);
       registerSolid('uh_prism_diagrid', px, pz, 19, 19, 53, '#38bdf8');
       addSignboard(ch.coreGroup, px, 6.2, pz + 9.7, 10.6, 1.65, 0, 'PRISM TOWER', 'DIAGRID CRYSTAL', '#082f49', '#22d3ee');
+      if (entrances) {
+        const prismDoor = buildAnimatedEntranceAssembly({
+          id: 'prism_mbele_office',
+          style: 'sliding_glass',
+          width: 4.2,
+          height: 3.1,
+          accentColor: '#06b6d4',
+          worldX: px,
+          worldZ: pz + 11.2,
+          mats: archMats,
+          trackGeo,
+          trackMat,
+          registry: entrances,
+        });
+        prismDoor.position.set(px, SIDEWALK_HEIGHT + 0.02, pz + 9.6);
+        ch.coreGroup.add(prismDoor);
+      }
     }
 
     // 4. TELEPOSTA TERRACOTTA TOWER (-376, 288) — salmon terracotta flanks + curved smoked bronze center + spire
@@ -1068,6 +1091,24 @@ export function buildNairobiExpansion(
       ch.coreGroup.add(g);
       registerSolid('uh_hospital', hx, hz, 21, 29, 19, '#ef4444');
       addSignboard(ch.coreGroup, hx + 13.4, 5.2, hz, 10.6, 1.6, Math.PI / 2, 'UPPER HILL HOSPITAL', '24H EMERGENCY & TRAUMA', '#7f1d1d', '#fca5a5');
+      if (entrances) {
+        const hospDoor = buildAnimatedEntranceAssembly({
+          id: 'upper_hill_hospital',
+          style: 'sliding_glass',
+          width: 4.4,
+          height: 3.2,
+          accentColor: '#ef4444',
+          worldX: hx + 11.8,
+          worldZ: hz,
+          mats: archMats,
+          trackGeo,
+          trackMat,
+          registry: entrances,
+        });
+        hospDoor.rotation.y = Math.PI / 2;
+        hospDoor.position.set(hx + 10.1, SIDEWALK_HEIGHT + 0.02, hz);
+        ch.coreGroup.add(hospDoor);
+      }
     }
 
     // 7. PARLIAMENT HALL & CLOCKTOWER (-158, 150)
@@ -1118,6 +1159,24 @@ export function buildNairobiExpansion(
       ch.coreGroup.add(g);
       registerSolid('uh_parliament', px, pz, 28, 18, 28, '#eab308');
       addSignboard(ch.coreGroup, px, 6.4, pz - 9.4, 12, 1.6, Math.PI, 'PARLIAMENT HALL', 'CIVIC ASSEMBLY & CLOCKTOWER', '#422006', '#facc15');
+      if (entrances) {
+        const parlDoor = buildAnimatedEntranceAssembly({
+          id: 'parliament_hall',
+          style: 'double_swing',
+          width: 4.0,
+          height: 3.1,
+          accentColor: '#eab308',
+          worldX: px,
+          worldZ: pz - 9.8,
+          mats: archMats,
+          trackGeo,
+          trackMat,
+          registry: entrances,
+        });
+        parlDoor.rotation.y = Math.PI;
+        parlDoor.position.set(px, SIDEWALK_HEIGHT + 0.02, pz - 8.1);
+        ch.coreGroup.add(parlDoor);
+      }
     }
 
     // 8. HOLY FAMILY TENTED CATHEDRAL (-258, 150) — faceted pyramidal nave + tall modernist bell spire
@@ -1528,6 +1587,23 @@ export function buildNairobiExpansion(
       ch.coreGroup.add(g);
       registerSolid('un_national_museum', nx, nz, 36, 22, 16, '#f59e0b');
       addSignboard(ch.coreGroup, nx, 5.6, nz + 14.5, 13.5, 1.9, 0, 'NATIONAL MUSEUM', 'HERITAGE & FOSSIL GALLERY', '#451a03', '#fbbf24');
+      if (entrances) {
+        const musDoor = buildAnimatedEntranceAssembly({
+          id: 'national_museum',
+          style: 'sliding_glass',
+          width: 4.4,
+          height: 3.1,
+          accentColor: '#f59e0b',
+          worldX: nx,
+          worldZ: nz + 15.8,
+          mats: archMats,
+          trackGeo,
+          trackMat,
+          registry: entrances,
+        });
+        musDoor.position.set(nx, SIDEWALK_HEIGHT + 0.02, nz + 14.2);
+        ch.coreGroup.add(musDoor);
+      }
     }
 
     // 2. MJI MKUU UNIVERSITY QUAD & CLOCKTOWER (76, -356)
@@ -1567,6 +1643,23 @@ export function buildNairobiExpansion(
       registerSolid('un_uni_wingL', ux - 22, uz + 4, 12, 26, 9, '#10b981');
       registerSolid('un_uni_wingR', ux + 22, uz + 4, 12, 26, 9, '#10b981');
       addSignboard(ch.coreGroup, ux, 6.2, uz + 18, 13.5, 1.9, 0, 'MJI MKUU UNIVERSITY', 'MAIN QUAD & CLOCKTOWER', '#064e3b', '#34d399');
+      if (entrances) {
+        const uniDoor = buildAnimatedEntranceAssembly({
+          id: 'university_hall',
+          style: 'double_swing',
+          width: 4.2,
+          height: 3.1,
+          accentColor: '#10b981',
+          worldX: ux,
+          worldZ: uz - 2.2,
+          mats: archMats,
+          trackGeo,
+          trackMat,
+          registry: entrances,
+        });
+        uniDoor.position.set(ux, SIDEWALK_HEIGHT + 0.02, uz - 3.9);
+        ch.coreGroup.add(uniDoor);
+      }
     }
 
     // 3. UNIVERSITY SPORTS COMPLEX & STADIUM (196, -356)

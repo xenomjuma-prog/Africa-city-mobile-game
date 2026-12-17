@@ -120,6 +120,24 @@ export interface HiddenLocationInfo {
   rewardXp: number;
 }
 
+export type InteriorCategory =
+  | 'house'
+  | 'apartment'
+  | 'hotel'
+  | 'cafe'
+  | 'restaurant'
+  | 'mall'
+  | 'shop'
+  | 'office'
+  | 'bank'
+  | 'police'
+  | 'hospital'
+  | 'government'
+  | 'transit'
+  | 'education'
+  | 'entertainment'
+  | 'museum';
+
 export type InteriorId =
   | 'duka_interior'
   | 'kitchen_interior'
@@ -132,14 +150,25 @@ export type InteriorId =
   | 'station_cafe'
   | 'juma_bedsitter'
   | 'juma_studio'
-  | 'juma_executive_loft';
+  | 'juma_executive_loft'
+  | 'mji_central_bank'
+  | 'civic_police_annex'
+  | 'upper_hill_hospital'
+  | 'parliament_hall'
+  | 'university_hall'
+  | 'benga_terrace'
+  | 'central_station_concourse'
+  | 'mkia_terminal'
+  | 'savanna_hotel'
+  | 'prism_mbele_office'
+  | 'national_museum';
 
 export interface InteriorDoorInfo {
   id: InteriorId;
   name: string;
   subtitle: string;
   districtId: DistrictId;
-  category?: 'shop' | 'restaurant' | 'office' | 'mall' | 'apartment' | 'hotel';
+  category?: InteriorCategory;
   doorStyle?: 'sliding_glass' | 'double_swing';
   doorYaw?: number;
   entryPos: Vec2;
@@ -484,6 +513,13 @@ export interface SaveData {
     visitedStages?: string[];
   };
   discoveredStreetIds?: string[];
+  interiorState?: {
+    id: InteriorId;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+  } | null;
 }
 
 export interface MiniMapEntity {

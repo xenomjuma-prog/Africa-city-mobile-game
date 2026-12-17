@@ -395,11 +395,11 @@ export class GameEngine {
     this.scene.add(this.traffic.group);
 
     // Milestone 10: International Airport (MKIA), Pwani Airstrip, 4 Helipads, Metro-Rail Loop & Aviation
-    this.airport = buildAirportFacilities(this.collisions, maxAniso, enableShadows);
+    this.airport = buildAirportFacilities(this.collisions, maxAniso, enableShadows, this.city.entrances);
     this.scene.add(this.airport.group);
     this.minimapBuildings = [...this.city.minimapBuildings, ...this.airport.minimapBuildings];
 
-    this.railway = new RailwaySystem(maxAniso, enableShadows);
+    this.railway = new RailwaySystem(maxAniso, enableShadows, this.city.entrances);
     this.railway.onStationArrival = (station, isPlayerAboard) => {
       if (!isPlayerAboard) return;
       if (!this.transportStats.visitedStations.includes(station.id)) {
@@ -1110,6 +1110,7 @@ export class GameEngine {
     this.mode = mode;
     this.dialogueNpcId = mode === 'dialogue' ? npcId : null;
     this.npcs.setDialogueNpc(this.dialogueNpcId);
+    this.interiors.setActiveDialogueNpc(this.dialogueNpcId);
 
     if (mode === 'paused') {
       this.pauseRenderDirty = true;
@@ -1146,12 +1147,15 @@ export class GameEngine {
       this.mode = 'playing';
       this.dialogueNpcId = null;
       this.npcs.setDialogueNpc(null);
+      this.interiors.setActiveDialogueNpc(null);
       this.triggerMalikCafeCue();
       return;
     }
 
     if (mode === 'dialogue' && npcId) {
-      const np = this.npcs.getNpcPosition(npcId);
+      const np =
+        (this.activeInterior ? this.interiors.getNpcPosition(npcId) : null) ||
+        this.npcs.getNpcPosition(npcId);
       if (np) {
         this.player.yaw = Math.atan2(np.x - this.player.position.x, np.z - this.player.position.z);
         this.player.rig.root.rotation.y = this.player.yaw;
@@ -1215,6 +1219,7 @@ export class GameEngine {
     this.setOutdoorVisibility(false);
     this.city.expansion.setActiveInterior(door.id);
     this.interiors.load(door);
+    this.audio.setInteriorAmbience(door.category ?? null);
     this.player.interiorOverride = {
       floorY: door.floorY,
       bounds: door.insideBounds,
@@ -1298,6 +1303,7 @@ export class GameEngine {
     this.pendingEnterDoorId = null;
     this.player.standUp();
     this.interiors.unload();
+    this.audio.setInteriorAmbience(null);
     this.city.expansion.setActiveInterior(null);
     this.setOutdoorVisibility(true);
     this.player.interiorOverride = null;
@@ -1430,6 +1436,16 @@ export class GameEngine {
         this.player.standUp();
         this.audio.playChime('ui');
         this.emitHud();
+        return;
+      }
+      if (
+        this.nearestNpcCache &&
+        (!this.nearestServiceCache ||
+          (this.nearestServiceCache.kind !== 'exit_interior' &&
+            this.nearestNpcCache.distance <= this.nearestServiceCache.distance + 0.45))
+      ) {
+        this.audio.playChime('ui');
+        this.callbacks.onStartDialogue(this.nearestNpcCache.id);
         return;
       }
       if (this.nearestServiceCache?.kind === 'exit_interior') {
@@ -1604,7 +1620,7 @@ export class GameEngine {
 
     // Exit interior cleanly before sweeping outdoor shots
     if (this.activeInterior) {
-      this.exitInterior();
+      this.exitInterior(true);
     }
     // Disembark vehicle gently if entering a character climax scene
     if (cutsceneId === 'm15_finale_scene' && this.vehicles.activeVehicle) {
@@ -3070,10 +3086,13 @@ export class GameEngine {
       this.pendingEnterDoorId = null;
       this.player.standUp();
       this.interiors.unload();
+      this.audio.setInteriorAmbience(null);
       this.city.expansion.setActiveInterior(null);
       this.setOutdoorVisibility(true);
       this.player.interiorOverride = null;
       this.dayNight.setIndoorMode(false);
+    } else {
+      this.audio.setInteriorAmbience(null);
     }
     if (this.vehicles.activeVehicle) {
       this.vehicles.exitVehicle(this.collisions);
@@ -3185,6 +3204,30 @@ export class GameEngine {
         this.viewDistanceScale
       ),
     ];
+    if (
+      data.interiorState &&
+      !(data.interiorState.id === 'station_cafe' && this.isChroniclesPreCafeActive())
+    ) {
+      const door = INTERIOR_DOORS.find((d) => d.id === data.interiorState?.id);
+      if (door) {
+        this.enterInterior(door.id, true);
+        const insidePos = {
+          x: data.interiorState.x,
+          z: data.interiorState.z,
+          hitNormalX: 0,
+          hitNormalZ: 0,
+        };
+        this.interiors.resolveCollision(
+          data.interiorState.x,
+          data.interiorState.z,
+          data.interiorState.y,
+          0.45,
+          insidePos
+        );
+        this.player.teleport(insidePos.x, insidePos.z, data.interiorState.yaw, data.interiorState.y);
+        this.cameraRig.snapBehind(this.player.position, this.player.yaw, true, door.insideBounds);
+      }
+    }
     this.loop.resetOnResume(performance.now());
     this.postPipeline.invalidateTemporalHistory();
     this.sampleSceneObjectCounts();
@@ -3278,6 +3321,16 @@ export class GameEngine {
         matatuRides: this.transportStats.matatuRides,
         visitedStages: [...this.transportStats.visitedStages],
       },
+      interiorState:
+        this.activeInterior && !this.activeMalikScene
+          ? {
+              id: this.activeInterior.id,
+              x: this.player.position.x,
+              y: this.player.position.y,
+              z: this.player.position.z,
+              yaw: this.player.yaw,
+            }
+          : null,
     };
   }
 
@@ -3559,7 +3612,8 @@ export class GameEngine {
       this.city.expansion.updateWater(this.worldElapsedSec);
       this.city.expansion.updateSecretMarkers(this.worldElapsedSec, this.story.discoveredSecrets);
     } else {
-      this.interiors.update(simDt, this.player.position);
+      const indoorAmp = this.mode === 'dialogue' ? VoiceService.sampleAmplitude(dt) : 0;
+      this.interiors.update(simDt, this.player.position, indoorAmp);
     }
 
     // 1. Update Day/Night, weather & rain wetness (filmic exposure & altitude fog relief update smoothly)
@@ -3896,7 +3950,9 @@ export class GameEngine {
 
     // 8. Proximity interaction checks (NPCs, vehicles, enterable interiors, shops, auto garage)
     if (this.mode === 'playing' && this.activeInterior) {
-      this.nearestNpcCache = null;
+      this.nearestNpcCache = this.player.seatedPose
+        ? null
+        : this.interiors.findNearestNpc(this.player.position);
       this.nearestVehicleCache = null;
       if (this.player.seatedPose) {
         this.nearestServiceCache = {

@@ -7,6 +7,11 @@ import type {
   TransportHudState,
 } from '../types';
 import { batchStaticGroup } from '../world/GeometryBatchHelper';
+import {
+  type AnimatedEntranceRegistry,
+  buildAnimatedEntranceAssembly,
+  createArchMaterials,
+} from '../world/ArchitecturalFacadeHelper';
 import { createSignTexture } from '../world/ProceduralTextures';
 import {
   RAIL_CROSSINGS,
@@ -138,7 +143,11 @@ export class RailwaySystem {
   public onStationArrival?: (station: RailStationDef, isPlayerAboard: boolean) => void;
   public onStationDeparture?: (station: RailStationDef, next: RailStationDef, isPlayerAboard: boolean) => void;
 
-  constructor(maxAnisotropy: number, enableShadows: boolean) {
+  constructor(
+    maxAnisotropy: number,
+    enableShadows: boolean,
+    entrances?: AnimatedEntranceRegistry
+  ) {
     this.group.name = 'MjiMkuuMetroRail';
     this.detailGroup.name = 'MjiMkuuMetroRailDetails';
     this.group.add(this.detailGroup);
@@ -516,6 +525,69 @@ export class RailwaySystem {
         );
         concGlass.position.set(platCenterX + s * (platW * 0.5 + 9.6), 2.0, -6);
         sg.add(concGlass);
+
+        // Ground-level Playable Central Station Grand Concourse Pavilion beside stn_central (door centered at world x=76, z=121.2)
+        const hallW = 11.0;
+        const hallH = 5.4;
+        const hallD = 8.4;
+        const hallG = new THREE.Group();
+        hallG.position.set(77.5, 0.04, 126.2);
+        const hallBody = new THREE.Mesh(
+          track(new THREE.BoxGeometry(hallW, hallH, hallD)),
+          concreteMat
+        );
+        hallBody.position.y = hallH * 0.5;
+        hallG.add(hallBody);
+        const hallRoof = new THREE.Mesh(
+          track(new THREE.BoxGeometry(hallW + 1.2, 0.48, hallD + 1.8)),
+          goldTrimMat
+        );
+        hallRoof.position.y = hallH + 0.24;
+        hallG.add(hallRoof);
+        const hallFrontGlass = new THREE.Mesh(
+          track(new THREE.BoxGeometry(hallW - 2.2, 3.6, 0.22)),
+          canopyGlassMat
+        );
+        hallFrontGlass.position.set(0, 2.2, -hallD * 0.5 + 0.08);
+        hallG.add(hallFrontGlass);
+        const signTex = createSignTexture(
+          'CENTRAL CONCOURSE',
+          'TICKET HALL · DEPARTURES',
+          '#0f172a',
+          '#ffffff',
+          '#f59e0b',
+          maxAnisotropy
+        );
+        this.disposables.push(signTex);
+        const signMesh = new THREE.Mesh(
+          track(new THREE.BoxGeometry(8.6, 1.35, 0.16)),
+          track(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.35 }))
+        );
+        signMesh.position.set(-0.6, 4.45, -hallD * 0.5 - 0.12);
+        signMesh.rotation.y = Math.PI;
+        hallG.add(signMesh);
+
+        if (entrances) {
+          const stnArch = createArchMaterials(maxAnisotropy);
+          this.disposables.push(...stnArch.disposables);
+          const concDoor = buildAnimatedEntranceAssembly({
+            id: 'central_station_concourse',
+            style: 'sliding_glass',
+            width: 4.4,
+            height: 3.1,
+            accentColor: '#f59e0b',
+            worldX: 76.0,
+            worldZ: 121.2,
+            mats: stnArch,
+            trackGeo: <T extends THREE.BufferGeometry>(g: T) => track(g),
+            trackMat: <T extends THREE.Material>(m: T) => track(m),
+            registry: entrances,
+          });
+          concDoor.rotation.y = Math.PI;
+          concDoor.position.set(-1.5, 0.1, -hallD * 0.5 - 0.05);
+          hallG.add(concDoor);
+        }
+        this.group.add(hallG);
       }
 
       // Platform illuminated overhead strip lamps

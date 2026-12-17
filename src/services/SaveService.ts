@@ -12,7 +12,7 @@ import {
 } from '../game/types';
 import { sanitizeAFIMemoryStore, syncAFIMemoryToLegacyMap } from '../afi/memory/MemoryMigration';
 import { createDefaultRelationships, createDefaultStoryState } from '../game/story/StoryCatalog';
-import { PLAYER_SPAWN } from '../game/world/CityData';
+import { INTERIOR_DOORS, PLAYER_SPAWN } from '../game/world/CityData';
 
 const DB_NAME = 'africa-city-mji-mkuu-db';
 const DB_VERSION = 1;
@@ -121,6 +121,7 @@ export function createDefaultSave(): SaveData {
       visitedStages: [],
     },
     discoveredStreetIds: [],
+    interiorState: null,
   };
 }
 
@@ -389,7 +390,22 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     discoveredStreetIds: Array.isArray(obj.discoveredStreetIds)
       ? [...new Set(obj.discoveredStreetIds.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))]
       : [],
+    interiorState: sanitizeInteriorState(obj.interiorState),
   };
+}
+
+function sanitizeInteriorState(raw: unknown): SaveData['interiorState'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const st = raw as Partial<NonNullable<SaveData['interiorState']>>;
+  if (typeof st.id !== 'string') return null;
+  const door = INTERIOR_DOORS.find((d) => d.id === st.id);
+  if (!door) return null;
+  const b = door.insideBounds;
+  const x = isFiniteNum(st.x) ? Math.max(b.minX + 0.3, Math.min(b.maxX - 0.3, st.x)) : door.insideSpawn.x;
+  const z = isFiniteNum(st.z) ? Math.max(b.minZ + 0.3, Math.min(b.maxZ - 0.3, st.z)) : door.insideSpawn.z;
+  const y = isFiniteNum(st.y) ? Math.max(door.floorY, Math.min(door.floorY + 6, st.y)) : door.floorY;
+  const yaw = isFiniteNum(st.yaw) ? st.yaw : Math.PI;
+  return { id: door.id, x, y, z, yaw };
 }
 
 function sanitizeSettings(raw: unknown): SaveData['settings'] {

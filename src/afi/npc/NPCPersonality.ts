@@ -1,4 +1,5 @@
 import { AMBIENT_NPC_CATALOG, type AmbientNpcProfile } from '../../game/npc/AmbientNpcCatalog';
+import { getIndoorSpecialistById, type IndoorSpecialistProfile } from '../../game/npc/IndoorNpcCatalog';
 import { getNpcById, type NpcProfile } from '../../game/npc/NpcCatalog';
 import { normalizeGeminiVoice } from '../../game/npc/NpcIntelligence';
 import type { DistrictId } from '../../game/types';
@@ -389,6 +390,57 @@ function buildAmbientPersonality(amb: AmbientNpcProfile): AFINPCPersonalityProfi
   };
 }
 
+function buildSpecialistPersonality(spec: IndoorSpecialistProfile): AFINPCPersonalityProfile {
+  const favoredTopics: AFITopic[] =
+    spec.archetype === 'driver'
+      ? ['matatu_transit', 'city_districts', 'father_records']
+      : spec.archetype === 'business_owner'
+      ? ['westlands_deal', 'city_districts', 'housing']
+      : spec.archetype === 'guard'
+      ? ['city_districts', 'community_market', 'weather_time']
+      : ['food_dining', 'city_districts', 'housing'];
+
+  return {
+    npcId: spec.id,
+    name: spec.name,
+    occupation: spec.occupation,
+    roleTag: spec.roleTag,
+    districtId: spec.districtId,
+    locationLabel: spec.locationLabel,
+    accentColor: spec.accentColor,
+    voiceName: normalizeGeminiVoice(spec.voiceName, spec.appearance.gender),
+    isAmbient: false,
+    traits: spec.personality.split(',').map((s) => s.trim()).slice(0, 4),
+    speakingStyle: spec.speakingStyle,
+    preferredLanguage: spec.preferredLanguage,
+    knownStoryEvents: ['juma_return'],
+    relationships: [
+      { targetNpcId: 'juma', stance: 'Respectful professional in Mji Mkuu', trustBaseline: 12 },
+    ],
+    currentTone: spec.archetype === 'guard' ? 'serious' : 'warm',
+    conversationPreferences: {
+      favoredTopics,
+      avoidsTopics: [],
+      formality: spec.archetype === 'business_owner' || spec.archetype === 'guard' ? 'executive' : 'casual',
+      usesSwahiliPhrases: true,
+      usesSheng: spec.preferredLanguage === 'sheng',
+    },
+    knowledgeBoundaries: {
+      maxChapterVisible: 2,
+      requiresCompletedMissionForSecrets: {},
+      blockedSpoilerTopics: ['season 2', 'chron_s2', 'ending_empire'],
+      restrictedKnowledgeNote: 'Shares domain expertise, local news, and practical guidance relevant to this building.',
+    },
+    greeting: spec.greeting,
+    quickPrompts: spec.quickPrompts.map((q) => ({
+      label: q.label,
+      playerText: q.playerText,
+      reply: q.reply,
+      lang: q.lang,
+    })),
+  };
+}
+
 const cachedProfiles = new Map<string, AFINPCPersonalityProfile>();
 
 export function getNPCPersonalityProfile(npcId: string): AFINPCPersonalityProfile | null {
@@ -404,6 +456,13 @@ export function getNPCPersonalityProfile(npcId: string): AFINPCPersonalityProfil
   const storyNpc = getNpcById(npcId);
   if (storyNpc) {
     const built = buildStoryPersonality(storyNpc);
+    cachedProfiles.set(npcId, built);
+    return built;
+  }
+
+  const specialist = getIndoorSpecialistById(npcId);
+  if (specialist) {
+    const built = buildSpecialistPersonality(specialist);
     cachedProfiles.set(npcId, built);
     return built;
   }

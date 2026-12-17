@@ -127,9 +127,36 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
       </div>
 
       <div className="mt-1.5 space-y-0.5 text-[10px] text-white/60">
+        {diag.lastSpokenSpeaker && (
+          <div className="truncate">
+            Speaker:{' '}
+            <span className="text-white/90">
+              {diag.lastSpokenSpeaker} ({diag.lastCharacterGender || 'neutral'})
+            </span>
+          </div>
+        )}
+        {diag.lastRequestedVoiceProfile && (
+          <div className="truncate" title={diag.lastRequestedVoiceProfile}>
+            Profile: <span className="text-white/85">{diag.lastRequestedVoiceProfile}</span>
+          </div>
+        )}
+        {diag.lastSelectedOsVoice && (
+          <div className="truncate">
+            OS Voice:{' '}
+            <span className="text-white/90">
+              {diag.lastSelectedOsVoice} ({diag.lastSelectedOsLang || '?'}) · pool {diag.lastVoicePoolCount}
+              {diag.sharedFallbackVoice ? ' [shared]' : ' [distinct]'}
+            </span>
+          </div>
+        )}
         {diag.lastSpokenFormat && (
           <div className="truncate">
             Format: <span className="text-white/85">{diag.lastSpokenFormat}</span>
+          </div>
+        )}
+        {diag.fallbackReason && (
+          <div className="text-sky-200/85 break-words">
+            Fallback: {diag.fallbackReason}
           </div>
         )}
         <div className="truncate" title={diag.offlineVoiceReason}>

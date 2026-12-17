@@ -667,6 +667,36 @@ export function buildDistrictExpansion(
 
     // Twin Westgate Tech & Banking Towers
     buildGlassTower(ch.coreGroup, 'wg_equity_spire', -248, -24, 18, 18, 46, glassBlueMat, '#335c7d', false);
+    addSignboard(
+      ch.coreGroup,
+      -238.6,
+      6.4,
+      -24,
+      9.6,
+      1.8,
+      Math.PI / 2,
+      'SAVANNA EQUITY',
+      'CENTRAL BANK · TREASURY',
+      '#0f172a',
+      '#60a5fa'
+    );
+    const bankDoor = buildAnimatedEntranceAssembly({
+      id: 'mji_central_bank',
+      style: 'sliding_glass',
+      width: 4.0,
+      height: 3.1,
+      accentColor: '#2563eb',
+      worldX: -237.4,
+      worldZ: -24.0,
+      mats: archMats,
+      trackGeo,
+      trackMat,
+      registry: entrances,
+    });
+    bankDoor.rotation.y = Math.PI / 2;
+    bankDoor.position.set(-238.9, SIDEWALK_HEIGHT + 0.02, -24.0);
+    ch.coreGroup.add(bankDoor);
+
     buildGlassTower(ch.coreGroup, 'wg_aurora_hub', -222, -66, 20, 16, 40, glassTealMat, '#1e5f63', false);
     buildGlassTower(ch.coreGroup, 'wg_savanna_hotel', -164, -52, 20, 22, 34, glassGoldMat, '#92400e', true);
     addSignboard(
@@ -682,6 +712,22 @@ export function buildDistrictExpansion(
       '#1e293b',
       '#facc15'
     );
+    const hotelDoor = buildAnimatedEntranceAssembly({
+      id: 'savanna_hotel',
+      style: 'sliding_glass',
+      width: 4.2,
+      height: 3.2,
+      accentColor: '#eab308',
+      worldX: -175.6,
+      worldZ: -52.0,
+      mats: archMats,
+      trackGeo,
+      trackMat,
+      registry: entrances,
+    });
+    hotelDoor.rotation.y = -Math.PI / 2;
+    hotelDoor.position.set(-174.1, SIDEWALK_HEIGHT + 0.02, -52.0);
+    ch.coreGroup.add(hotelDoor);
 
     // Westgate Civic Annex (-160, -22) where Inspector Grace operates
     buildGlassTower(ch.coreGroup, 'wg_civic_annex', -160, -22, 16, 14, 18, glassBlueMat, '#6d28d9', false);
@@ -698,6 +744,22 @@ export function buildDistrictExpansion(
       '#2e1065',
       '#c084fc'
     );
+    const annexDoor = buildAnimatedEntranceAssembly({
+      id: 'civic_police_annex',
+      style: 'sliding_glass',
+      width: 3.8,
+      height: 3.0,
+      accentColor: '#7c3aed',
+      worldX: -150.4,
+      worldZ: -22.0,
+      mats: archMats,
+      trackGeo,
+      trackMat,
+      registry: entrances,
+    });
+    annexDoor.rotation.y = Math.PI / 2;
+    annexDoor.position.set(-151.9, SIDEWALK_HEIGHT + 0.02, -22.0);
+    ch.coreGroup.add(annexDoor);
 
     // Westgate Galleria Shopping Mall (-224, 42) — ENTERABLE 2-level atrium (`westgate_mall`!)
     ch.coreGroup.add(
@@ -754,6 +816,22 @@ export function buildDistrictExpansion(
       '#3b0764',
       '#f472b6'
     );
+    const bengaDoor = buildAnimatedEntranceAssembly({
+      id: 'benga_terrace',
+      style: 'double_swing',
+      width: 3.6,
+      height: 3.0,
+      accentColor: '#ec4899',
+      worldX: -173.6,
+      worldZ: 46.0,
+      mats: archMats,
+      trackGeo,
+      trackMat,
+      registry: entrances,
+    });
+    bengaDoor.rotation.y = -Math.PI / 2;
+    bengaDoor.position.set(-172.1, SIDEWALK_HEIGHT + 0.02, 46.0);
+    ch.coreGroup.add(bengaDoor);
 
     // Detail group: Golden Acorn reflection sculpture (near secret sec_westgate_sculpture), palms & lamps
     const fountain = new THREE.Group();
@@ -1465,7 +1543,8 @@ export function buildDistrictExpansion(
     yellowLineMat,
     steelMat,
     darkMetalMat,
-    warmGlowMat
+    warmGlowMat,
+    entrances
   );
   group.add(nairobiExp.group);
   chunks.push(...nairobiExp.chunks);

@@ -1,4 +1,4 @@
-import type { DistrictId, GameSettings, TimePeriod, VehicleType, WeatherMode } from '../types';
+import type { DistrictId, GameSettings, InteriorCategory, TimePeriod, VehicleType, WeatherMode } from '../types';
 import type { CrowdSoundProfile } from '../npc/CrowdPopulationSystem';
 
 export type MusicMood = 'none' | 'warm' | 'tension' | 'mystery' | 'triumph' | 'coastal';
@@ -569,6 +569,68 @@ export class AudioEngine {
     this.crowdMidFilter.frequency.setTargetAtTime(midHz, now, 0.75);
     this.crowdLfo?.frequency.setTargetAtTime(lfoHz, now, 0.9);
     this.crowdGain.gain.setTargetAtTime(baseGain * profileGain * indoorScale * duckScale, now, 0.6);
+  }
+
+  /**
+   * Category-aware procedural interior acoustics & gentle room murmur when inside any enterable building.
+   */
+  setInteriorAmbience(category: InteriorCategory | null): void {
+    if (!category) {
+      this.crowdIndoors = false;
+      this.updateCrowdAmbience(
+        this.crowdProfile,
+        this.crowdIntensity,
+        this.crowdPeriod,
+        false,
+        this.crowdDucked
+      );
+      return;
+    }
+
+    let profile: CrowdSoundProfile = 'civic';
+    let intensity = 0.25;
+    switch (category) {
+      case 'cafe':
+      case 'restaurant':
+        profile = 'restaurant';
+        intensity = 0.55;
+        break;
+      case 'mall':
+      case 'shop':
+        profile = 'mall';
+        intensity = 0.5;
+        break;
+      case 'entertainment':
+        profile = 'market';
+        intensity = 0.68;
+        break;
+      case 'transit':
+        profile = 'terminal';
+        intensity = 0.58;
+        break;
+      case 'hotel':
+      case 'office':
+      case 'bank':
+      case 'government':
+      case 'police':
+        profile = 'civic';
+        intensity = 0.34;
+        break;
+      case 'hospital':
+      case 'education':
+      case 'museum':
+        profile = 'university';
+        intensity = 0.28;
+        break;
+      case 'house':
+      case 'apartment':
+      default:
+        profile = 'park';
+        intensity = 0.14;
+        break;
+    }
+
+    this.updateCrowdAmbience(profile, intensity, this.crowdPeriod, true, this.crowdDucked);
   }
 
   private triggerCrowdAccent(): void {

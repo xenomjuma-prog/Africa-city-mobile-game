@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { CollisionSystem } from '../physics/CollisionSystem';
 import type { GraphicsQuality } from '../types';
 import { batchStaticGroup } from '../world/GeometryBatchHelper';
+import {
+  type AnimatedEntranceRegistry,
+  buildAnimatedEntranceAssembly,
+  createArchMaterials,
+} from '../world/ArchitecturalFacadeHelper';
 import { createSignTexture } from '../world/ProceduralTextures';
 import { AIRPORTS, HELIPADS } from './TransportCatalog';
 
@@ -57,7 +62,8 @@ function safeSignTexture(
 export function buildAirportFacilities(
   collisions: CollisionSystem,
   maxAnisotropy: number,
-  enableShadows: boolean
+  enableShadows: boolean,
+  entrances?: AnimatedEntranceRegistry
 ): AirportBuildResult {
   const group = new THREE.Group();
   group.name = 'AirportAndAviationFacilities';
@@ -521,6 +527,26 @@ export function buildAirportFacilities(
   );
   ceilGlow.position.set(0, termH - 0.15, 0);
   termGroup.add(ceilGlow);
+
+  if (entrances) {
+    const apArch = createArchMaterials(aniso);
+    disposables.push(...apArch.disposables);
+    const termPortal = buildAnimatedEntranceAssembly({
+      id: 'mkia_terminal',
+      style: 'sliding_glass',
+      width: 4.8,
+      height: 3.3,
+      accentColor: '#0ea5e9',
+      worldX: termX,
+      worldZ: termZ + termD * 0.5 + 1.7,
+      mats: apArch,
+      trackGeo,
+      trackMat,
+      registry: entrances,
+    });
+    termPortal.position.set(0, 0.36, termD * 0.5);
+    termGroup.add(termPortal);
+  }
 
   // Exterior shaded drop-off canopy columns (south landside entrance)
   const entryCanopy = new THREE.Mesh(

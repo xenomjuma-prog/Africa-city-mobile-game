@@ -8,6 +8,7 @@ import type {
   StoryState,
 } from '../types';
 import { AMBIENT_NPC_CATALOG, type AmbientNpcProfile, type AmbientOccupation } from './AmbientNpcCatalog';
+import { getIndoorSpecialistById } from './IndoorNpcCatalog';
 import {
   NPC_CATALOG,
   getLatestNpcDecisionReaction,
@@ -353,6 +354,36 @@ export function resolveNpcForDialogue(
     };
   }
 
+  const specialist = getIndoorSpecialistById(npcId);
+  if (specialist) {
+    const districtLabel = formatDistrictLabel(specialist.districtId);
+    const repeatPrefix =
+      memory && memory.interactionCount > 0 ? `Good to see you back here, Juma. ` : '';
+    return {
+      id: specialist.id,
+      isAmbient: true,
+      name: specialist.name,
+      archetype: specialist.archetype,
+      archetypeLabel: specialist.roleTag,
+      occupation: specialist.occupation,
+      locationLabel: specialist.locationLabel,
+      accentColor: specialist.accentColor,
+      voiceName: normalizeGeminiVoice(specialist.voiceName, specialist.appearance.gender),
+      greeting: `${repeatPrefix}${specialist.greeting}`,
+      quickPrompts: specialist.quickPrompts,
+      decisionReaction: null,
+      meta: {
+        name: specialist.name,
+        archetype: specialist.archetype,
+        occupation: specialist.occupation,
+        districtName: districtLabel,
+        personality: specialist.personality,
+        voiceName: normalizeGeminiVoice(specialist.voiceName, specialist.appearance.gender),
+        speechStyle: specialist.speakingStyle,
+      },
+    };
+  }
+
   return null;
 }
 
@@ -389,7 +420,7 @@ export function buildLiveEnvironmentSummary(params: {
     `Chapter ${ch.chapter}. Completed missions: ${hud.completedMissionIds.length}.`,
   ];
 
-  if (!npcId.startsWith('amb_')) {
+  if (getNpcById(npcId)) {
     const relScore = story.relationships[npcId as NpcId] ?? 0;
     const tier = getRelationshipTier(relScore);
     parts.push(`Relationship with Juma: ${tier.label} (${relScore >= 0 ? '+' : ''}${relScore}).`);
