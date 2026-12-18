@@ -1,6 +1,7 @@
 import type { AFILanguage } from '../types/AFITypes';
 
 export type VoiceProviderKind =
+  | 'ave-neural'
   | 'cache'
   | 'browser-tts'
   | 'gemini-cloud'

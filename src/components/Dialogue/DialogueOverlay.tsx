@@ -30,6 +30,7 @@ import { SaveService } from '../../services/SaveService';
 import { VoiceService, type VoicePlaybackResult } from '../../services/VoiceService';
 
 function formatVoiceStatus(res: VoicePlaybackResult): string {
+  if (res.source === 'ave-neural') return 'AVE neural voice';
   if (res.source === 'cache') return 'Cached voice';
   if (res.source === 'gemini-cloud') return 'Gemini cloud voice';
   if (res.source === 'browser-tts') return 'Device voice';

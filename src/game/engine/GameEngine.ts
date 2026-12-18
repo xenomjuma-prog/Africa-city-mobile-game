@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AFICore } from '../../afi';
+import { AVECore } from '../../ave/AVECore';
 import { AudioEngine } from '../audio/AudioEngine';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
 import {
@@ -3037,6 +3038,7 @@ export class GameEngine {
       providerMode,
       defaultLanguage: next.language,
     });
+    AVECore.setEnabled(next.aveEnabled !== false);
 
     const focus = this.activeInterior
       ? this.activeInterior.exitPos

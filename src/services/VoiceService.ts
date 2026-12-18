@@ -11,6 +11,9 @@ import type {
   VoiceSpeakMeta,
   VoiceSpeakRequest,
 } from '../afi/voice/VoiceTypes';
+import { AVECore } from '../ave/AVECore';
+import { AVEDiagnostics } from '../ave/AVEDiagnostics';
+import { getAVECharacterBinding } from '../ave/AVEVoiceRegistry';
 import { SaveService } from './SaveService';
 
 export type { VoiceErrorCode, VoicePlaybackMode, VoicePlaybackResult, VoiceDiagnosticsSnapshot };
@@ -126,17 +129,22 @@ class VoiceServiceImpl {
         : 'unsupported'
       : (this.audioCtx.state as VoiceAudioContextState);
 
-    const offlineReady = inv.offlineVoices > 0 || this.cachedCount > 0;
+    const aveDiag = AVEDiagnostics.getSnapshot();
+    const installedAveCount = Object.values(aveDiag.modelDownloadStatus).filter(
+      (m) => m.status === 'installed'
+    ).length;
+    const offlineReady = inv.offlineVoices > 0 || this.cachedCount > 0 || installedAveCount > 0;
+    const parts: string[] = [];
+    if (installedAveCount > 0) parts.push(`${installedAveCount} AVE neural voice(s)`);
+    if (inv.offlineVoices > 0) parts.push(`${inv.offlineVoices} local OS voice(s)`);
+    if (this.cachedCount > 0) parts.push(`${this.cachedCount} cached clip(s)`);
+
     const offlineReason =
-      inv.offlineVoices > 0 && this.cachedCount > 0
-        ? `${inv.offlineVoices} local OS voice(s) + ${this.cachedCount} cached clip(s)`
-        : inv.offlineVoices > 0
-        ? `${inv.offlineVoices} local OS voice(s) available`
-        : this.cachedCount > 0
-        ? `${this.cachedCount} cached clip(s) (no offline OS voices reported)`
+      parts.length > 0
+        ? parts.join(' + ')
         : inv.supported
-        ? 'No offline OS voices or cached clips found yet'
-        : 'Browser speech synthesis unavailable';
+        ? 'No offline OS voices, downloaded AVE models, or cached clips found yet'
+        : 'Browser speech synthesis unavailable and no AVE models downloaded yet';
 
     this.diagnostics = {
       ...this.diagnostics,
@@ -281,6 +289,9 @@ class VoiceServiceImpl {
       playbackStatus: this.diagnostics.playbackStatus === 'error' ? 'error' : 'idle',
       queueLength: 0,
     });
+    AVEDiagnostics.update({
+      audioPlaybackStatus: this.diagnostics.playbackStatus === 'error' ? 'error' : 'idle',
+    });
   }
 
   pause(): void {
@@ -309,6 +320,7 @@ class VoiceServiceImpl {
 
     this.onSpeakingChange?.(false);
     this.emitDiagnostics({ playbackStatus: 'paused' });
+    AVEDiagnostics.update({ audioPlaybackStatus: 'paused' });
   }
 
   resume(): void {
@@ -338,6 +350,7 @@ class VoiceServiceImpl {
 
     this.onSpeakingChange?.(true);
     this.emitDiagnostics({ playbackStatus: 'playing' });
+    AVEDiagnostics.update({ audioPlaybackStatus: 'playing' });
   }
 
   private handlePlaybackFinished(): void {
@@ -346,6 +359,7 @@ class VoiceServiceImpl {
     this.isPaused = false;
     this.onSpeakingChange?.(false);
     this.emitDiagnostics({ playbackStatus: 'completed' });
+    AVEDiagnostics.update({ audioPlaybackStatus: 'completed' });
   }
 
   private beginFallbackCadence(text: string): void {
@@ -360,6 +374,10 @@ class VoiceServiceImpl {
     this.emitDiagnostics({
       activeProvider: 'subtitle-fallback',
       playbackStatus: 'completed',
+    });
+    AVEDiagnostics.update({
+      activeVoiceEngine: 'subtitle-fallback',
+      audioPlaybackStatus: 'completed',
     });
   }
 
@@ -680,7 +698,124 @@ class VoiceServiceImpl {
       return mutedRes;
     }
 
-    // 1. Check IndexedDB cached audio first (100% offline-capable & preserves voice identity)
+    // 1. Check AVE Offline Neural TTS first for supported Phase 1 characters (Juma, Malik, Nadia)
+    let aveFallbackReason: string | null = null;
+    const aveBinding = getAVECharacterBinding(request.speakerId);
+    const requestedLang =
+      request.meta?.language && request.meta.language !== 'auto'
+        ? request.meta.language
+        : 'auto';
+
+    if (aveBinding && AVECore.isEnabled()) {
+      await AVECore.initialize();
+      const aveCacheKey = `ave:${aveBinding.modelId}:${clean}`;
+      const cachedAve = await SaveService.getCachedTtsAudio(aveCacheKey);
+      if (seq !== this.requestSeq) {
+        queueDone?.();
+        return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
+      }
+      if (cachedAve && (requestedLang === 'en' || requestedLang === 'auto') && !aveBinding.modelId.startsWith('sw_')) {
+        let cachedAveResult: VoicePlaybackResult | null = null;
+        const playRes = await this.playAudioPayload(cachedAve, seq, 'audio/wav', 22050, 1, () => {
+          if (cachedAveResult) finishOnce(cachedAveResult);
+        });
+        if (playRes.ok) {
+          cachedAveResult = {
+            played: true,
+            source: 'ave-neural',
+            legacySource: 'cache',
+            durationMs: playRes.durationMs,
+            formatNote: `AVE Neural Cache (${aveBinding.modelId}) · ${playRes.formatNote}`,
+          };
+          this.emitDiagnostics({
+            activeProvider: 'ave-neural',
+            generationStatus: 'ready',
+            fallbackReason: null,
+          });
+          AVEDiagnostics.update({
+            activeVoiceEngine: 'cached-audio',
+            selectedCharacter: aveBinding.displayName,
+            selectedCharacterId: aveBinding.characterId,
+            selectedModel: aveBinding.modelId,
+            selectedLanguage: 'en (cached)',
+            audioDurationMs: playRes.durationMs,
+            audioPlaybackStatus: 'playing',
+            fallbackReason: null,
+          });
+          request.onStart?.('ave-neural');
+          return cachedAveResult;
+        }
+      }
+
+      this.emitDiagnostics({ generationStatus: 'generating' });
+      const aveRes = await AVECore.synthesize({
+        speakerId: request.speakerId,
+        text: clean,
+        language: requestedLang,
+      });
+      if (seq !== this.requestSeq) {
+        queueDone?.();
+        return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
+      }
+
+      if (aveRes.ok && aveRes.wavBase64) {
+        if (!aveRes.routingPlan.codeSwitched && aveRes.routingPlan.detectedLanguage === 'en') {
+          void SaveService.cacheTtsAudio(`ave:${aveRes.modelId || aveBinding.modelId}:${clean}`, aveRes.wavBase64).then(() => {
+            void this.refreshCacheCount();
+          });
+        }
+        let neuralResult: VoicePlaybackResult | null = null;
+        const playRes = await this.playAudioPayload(
+          aveRes.wavBase64,
+          seq,
+          'audio/wav',
+          aveRes.sampleRate || 22050,
+          1,
+          () => {
+            if (neuralResult) finishOnce(neuralResult);
+          }
+        );
+        if (playRes.ok) {
+          neuralResult = {
+            played: true,
+            source: 'ave-neural',
+            legacySource: 'cache',
+            durationMs: playRes.durationMs,
+            formatNote: `AVE Neural (${aveRes.modelId}) · ${aveRes.metrics?.synthesisMs ?? '?'}ms synth · ${playRes.formatNote}`,
+          };
+          this.emitDiagnostics({
+            activeProvider: 'ave-neural',
+            generationStatus: 'ready',
+            fallbackReason: aveRes.limitationWarning || null,
+          });
+          AVEDiagnostics.update({
+            activeVoiceEngine: 'ave-piper-wasm',
+            audioPlaybackStatus: 'playing',
+            fallbackReason: null,
+          });
+          request.onStart?.('ave-neural');
+          return neuralResult;
+        }
+        aveFallbackReason = playRes.error || 'AVE neural WAV playback failed on device.';
+        AVEDiagnostics.update({ audioPlaybackStatus: 'error', fallbackReason: aveFallbackReason });
+      } else {
+        aveFallbackReason = aveRes.fallbackReason || aveRes.limitationWarning || null;
+      }
+    } else if (!aveBinding) {
+      aveFallbackReason = `Phase 1 AVE neural models cover Juma, Malik, and Nadia; '${profile.displayName}' uses fallback speech.`;
+      AVEDiagnostics.update({
+        selectedCharacter: profile.displayName,
+        selectedCharacterId: request.speakerId,
+        selectedModel: null,
+        selectedLanguage: requestedLang,
+        fallbackReason: aveFallbackReason,
+      });
+    } else {
+      aveFallbackReason = 'AVE neural engine is toggled off.';
+      AVEDiagnostics.update({ fallbackReason: aveFallbackReason });
+    }
+
+    // 2. Check IndexedDB cached audio (100% offline-capable & preserves voice identity)
     const cached = await SaveService.getCachedTtsAudio(cacheKey);
     if (seq !== this.requestSeq) {
       const canceled: VoicePlaybackResult = { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
@@ -704,6 +839,11 @@ class VoiceServiceImpl {
           activeProvider: 'cache',
           generationStatus: 'ready',
           fallbackReason: null,
+        });
+        AVEDiagnostics.update({
+          activeVoiceEngine: 'cached-audio',
+          audioPlaybackStatus: 'playing',
+          fallbackReason: aveFallbackReason,
         });
         request.onStart?.('cache');
         return cachedResult;
@@ -810,6 +950,11 @@ class VoiceServiceImpl {
                 formatNote: playRes.formatNote,
               };
               this.emitDiagnostics({ activeProvider: 'gemini-cloud' });
+              AVEDiagnostics.update({
+                activeVoiceEngine: 'gemini-cloud',
+                audioPlaybackStatus: 'playing',
+                fallbackReason: aveFallbackReason || 'Gemini cloud voice active',
+              });
               request.onStart?.('gemini-cloud');
               return geminiResult;
             }
@@ -831,11 +976,12 @@ class VoiceServiceImpl {
       return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
     }
 
-    // 3. Provider-independent local Android/browser SpeechSynthesis (zero Gemini calls)
+    // 4. Provider-independent local Android/browser SpeechSynthesis fallback (never reported as AVE neural speech)
     const preferOfflineBrowser = localOnlyMode || !isOnline;
     if (BrowserSpeechProvider.isSupported()) {
       const preSelection = BrowserSpeechProvider.resolveVoiceForProfile(profile, preferOfflineBrowser);
       const osFallbackNotes = [
+        aveFallbackReason,
         localOnlyMode
           ? 'Local-Only mode (Gemini cloud disabled)'
           : !isOnline
@@ -858,6 +1004,7 @@ class VoiceServiceImpl {
             this.isPlayingAudio = true;
             this.isPaused = false;
             this.onSpeakingChange?.(true);
+            const joinedReason = osFallbackNotes.length > 0 ? osFallbackNotes.join(' · ') : 'Browser OS Speech fallback active';
             this.emitDiagnostics({
               activeProvider: 'browser-tts',
               generationStatus: 'ready',
@@ -867,9 +1014,14 @@ class VoiceServiceImpl {
               lastSelectedOsLang: preSelection.voiceLang,
               lastVoicePoolCount: preSelection.poolCount,
               sharedFallbackVoice: preSelection.sharedFallbackVoice,
-              fallbackReason: osFallbackNotes.length > 0 ? osFallbackNotes.join(' · ') : null,
+              fallbackReason: joinedReason,
               lastSpokenFormat: `OS Speech (${preSelection.voiceName || 'Default'} · ${profile.voiceName} · p=${profile.pitch.toFixed(2)} r=${profile.rate.toFixed(2)})`,
               lastError: cloudFailureReason,
+            });
+            AVEDiagnostics.update({
+              activeVoiceEngine: 'browser-tts',
+              audioPlaybackStatus: 'playing',
+              fallbackReason: joinedReason,
             });
             request.onStart?.('browser-tts');
           },
@@ -991,7 +1143,7 @@ class VoiceServiceImpl {
     this.unlock();
     const testSentence =
       'Karibu Mji Mkuu! Voice playback test from Africa Intelligence is live and clear.';
-    const res = await this.speak(
+    return this.speak(
       'malik',
       testSentence,
       allowCloud,
@@ -1003,7 +1155,103 @@ class VoiceServiceImpl {
       },
       { mode: allowCloud ? 'auto' : 'local-only' }
     );
-    return res;
+  }
+
+  /**
+   * Tests a single Phase 1 AVE character voice ('juma' | 'malik' | 'nadia').
+   */
+  async runAveCharacterTest(
+    characterId: 'juma' | 'malik' | 'nadia',
+    allowCloud = false
+  ): Promise<VoicePlaybackResult> {
+    this.unlock();
+    const samples: Record<'juma' | 'malik' | 'nadia', { name: string; voiceName: string; text: string }> = {
+      juma: {
+        name: 'Juma',
+        voiceName: 'Fenrir',
+        text: 'My name is Juma. I just returned to Mji Mkuu to check my father’s old co-op ledger and start fresh.',
+      },
+      malik: {
+        name: 'Malik Omondi',
+        voiceName: 'Puck',
+        text: 'It is Malik here. Meet me inside Central Station Café — the matatu network is expanding faster than ever.',
+      },
+      nadia: {
+        name: 'Nadia',
+        voiceName: 'Zephyr',
+        text: 'This is Nadia in Westgate. Every commercial lease has two stories — the signed paper, and who actually benefits.',
+      },
+    };
+    const sample = samples[characterId];
+    return this.speak(
+      characterId,
+      sample.text,
+      allowCloud,
+      { name: sample.name, voiceName: sample.voiceName, language: 'en' },
+      { mode: allowCloud ? 'auto' : 'local-only' }
+    );
+  }
+
+  /**
+   * Queues Juma, Malik, and Nadia consecutively through the real audio queue so
+   * their distinct neural speaker voices and timing can be auditioned side-by-side.
+   */
+  runAveComparisonSequence(
+    allowCloud = false,
+    onStep?: (step: { speakerId: 'juma' | 'malik' | 'nadia'; displayName: string; text: string; provider?: VoiceProviderKind; done?: boolean }) => void
+  ): void {
+    this.unlock();
+    this.stop();
+
+    const lines: Array<{ id: 'juma' | 'malik' | 'nadia'; name: string; voiceName: string; text: string }> = [
+      {
+        id: 'juma',
+        name: 'Juma',
+        voiceName: 'Fenrir',
+        text: 'Juma speaking. Central Grand Station looks completely different after all these years.',
+      },
+      {
+        id: 'malik',
+        name: 'Malik Omondi',
+        voiceName: 'Puck',
+        text: 'Malik speaking. Good to have you back on the route, partner — coffee is on me today.',
+      },
+      {
+        id: 'nadia',
+        name: 'Nadia',
+        voiceName: 'Zephyr',
+        text: 'Nadia speaking. Bring those co-op ledgers to Westgate when you are ready for a proper audit.',
+      },
+    ];
+
+    lines.forEach((line, idx) => {
+      this.enqueueSpeak({
+        speakerId: line.id,
+        text: line.text,
+        allowNetwork: allowCloud,
+        mode: allowCloud ? 'auto' : 'local-only',
+        meta: { name: line.name, voiceName: line.voiceName, language: 'en' },
+        onStart: (provider) => {
+          onStep?.({
+            speakerId: line.id,
+            displayName: line.name,
+            text: line.text,
+            provider,
+            done: false,
+          });
+        },
+        onEnd: () => {
+          if (idx === lines.length - 1) {
+            onStep?.({
+              speakerId: line.id,
+              displayName: line.name,
+              text: line.text,
+              done: true,
+            });
+          }
+        },
+      });
+    });
   }
 }
 

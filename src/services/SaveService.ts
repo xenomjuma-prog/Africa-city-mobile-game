@@ -434,6 +434,10 @@ function sanitizeSettings(raw: unknown): SaveData['settings'] {
       merged.afiProviderMode === 'cloud-assisted'
         ? merged.afiProviderMode
         : DEFAULT_SETTINGS.afiProviderMode,
+    aveEnabled:
+      typeof merged.aveEnabled === 'boolean'
+        ? merged.aveEnabled
+        : DEFAULT_SETTINGS.aveEnabled,
   };
 }
 

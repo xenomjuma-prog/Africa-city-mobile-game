@@ -728,6 +728,91 @@ async function startServer() {
     }
   });
 
+  // Serve verified AVE WASM runtime binaries cleanly in both dev and production (no COOP/COEP needed)
+  const AVE_RUNTIME_FILE_MAP: Record<string, { filePath: string; contentType: string }> = {
+    'piper_phonemize.js': {
+      filePath: path.resolve(__dirname, 'node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize.js'),
+      contentType: 'application/javascript; charset=utf-8',
+    },
+    'piper_phonemize.wasm': {
+      filePath: path.resolve(__dirname, 'node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize.wasm'),
+      contentType: 'application/wasm',
+    },
+    'piper_phonemize.data': {
+      filePath: path.resolve(__dirname, 'node_modules/@diffusionstudio/piper-wasm/build/piper_phonemize.data'),
+      contentType: 'application/octet-stream',
+    },
+    'ort-wasm-simd-threaded.wasm': {
+      filePath: path.resolve(__dirname, 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'),
+      contentType: 'application/wasm',
+    },
+    'ort-wasm-simd-threaded.mjs': {
+      filePath: path.resolve(__dirname, 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs'),
+      contentType: 'application/javascript; charset=utf-8',
+    },
+  };
+
+  app.get('/ave-runtime/:file', (req, res) => {
+    const entry = AVE_RUNTIME_FILE_MAP[req.params.file];
+    if (!entry || !fs.existsSync(entry.filePath)) {
+      return res.status(404).send('AVE runtime asset not found.');
+    }
+    res.setHeader('Content-Type', entry.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.sendFile(entry.filePath);
+  });
+
+  // Strict allowlist for user-initiated AVE model downloads when direct browser fetch encounters WebView CORS quirks
+  const AVE_MODEL_URLS: Record<string, { onnx: string; json: string }> = {
+    'en_US-joe-medium': {
+      onnx: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx',
+      json: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx.json',
+    },
+    'en_US-john-medium': {
+      onnx: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/john/medium/en_US-john-medium.onnx',
+      json: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/john/medium/en_US-john-medium.onnx.json',
+    },
+    'en_GB-cori-medium': {
+      onnx: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx',
+      json: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/medium/en_GB-cori-medium.onnx.json',
+    },
+    'sw_CD-lanfrica-medium': {
+      onnx: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/sw/sw_CD/lanfrica/medium/sw_CD-lanfrica-medium.onnx',
+      json: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/sw/sw_CD/lanfrica/medium/sw_CD-lanfrica-medium.onnx.json',
+    },
+  };
+
+  app.get('/api/ave/model/:modelId/:kind', async (req, res) => {
+    const modelEntry = AVE_MODEL_URLS[req.params.modelId];
+    const kind = req.params.kind;
+    if (!modelEntry || (kind !== 'onnx' && kind !== 'json')) {
+      return res.status(404).json({ error: 'Unknown AVE voice model asset requested.' });
+    }
+    try {
+      const targetUrl = kind === 'onnx' ? modelEntry.onnx : modelEntry.json;
+      const upstreamHeaders: Record<string, string> = {};
+      if (typeof req.headers.range === 'string' && req.headers.range) {
+        upstreamHeaders.Range = req.headers.range;
+      }
+      const upstream = await fetch(targetUrl, { headers: upstreamHeaders });
+      res.status(upstream.status);
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const val = upstream.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      if (!upstream.body) {
+        const ab = await upstream.arrayBuffer();
+        return res.send(Buffer.from(ab));
+      }
+      const { Readable } = await import('stream');
+      return Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
+    } catch (err) {
+      return res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to stream AVE voice model.',
+      });
+    }
+  });
+
   // Return clean 404 JSON for unknown /api/* endpoints instead of falling through to index.html
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

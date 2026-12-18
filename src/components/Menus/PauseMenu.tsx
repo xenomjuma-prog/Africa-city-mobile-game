@@ -2405,6 +2405,21 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   <span>Force offline NPC dialogue (zero Gemini API calls)</span>
                 </label>
 
+                <label className="flex items-center gap-2 text-white/80 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.aveEnabled !== false}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        aveEnabled: e.target.checked,
+                      })
+                    }
+                    className="accent-[#e59a24]"
+                  />
+                  <span>Enable Africa Voice Engine (AVE) offline neural speech (Phase 1)</span>
+                </label>
+
                 <AfiVoiceDiagnosticsCard
                   compact
                   allowCloud={

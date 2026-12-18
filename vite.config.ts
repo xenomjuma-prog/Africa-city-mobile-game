@@ -58,10 +58,20 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['ave-runtime/**', '**/*.onnx', '**/*.onnx.json', '**/*.wasm', '**/*.data'],
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ave-runtime\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/ave-runtime\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'ave-runtime-v1',
+                expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -87,8 +97,7 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." still resolve in production builds. Do not remove.
+      // Copies src/assets AND AVE WASM runtime files into dist/ without placing large binaries in VitePWA precache.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -101,6 +110,21 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+          }
+
+          const distAve = path.resolve(distDir, 'ave-runtime');
+          const piperBuild = path.resolve(__dirname, 'node_modules/@diffusionstudio/piper-wasm/build');
+          const ortDist = path.resolve(__dirname, 'node_modules/onnxruntime-web/dist');
+          if (fs.existsSync(distDir)) {
+            fs.mkdirSync(distAve, { recursive: true });
+            for (const f of ['piper_phonemize.js', 'piper_phonemize.wasm', 'piper_phonemize.data']) {
+              const src = path.join(piperBuild, f);
+              if (fs.existsSync(src)) fs.copyFileSync(src, path.join(distAve, f));
+            }
+            for (const f of ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']) {
+              const src = path.join(ortDist, f);
+              if (fs.existsSync(src)) fs.copyFileSync(src, path.join(distAve, f));
+            }
           }
         },
       },

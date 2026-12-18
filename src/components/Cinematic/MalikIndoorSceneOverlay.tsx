@@ -49,6 +49,7 @@ function formatSceneVoiceLabel(muted: boolean, voiceActive: boolean, diag: Voice
   if (muted) return 'Muted · Subtitles';
   if (diag.playbackStatus === 'paused') return 'Paused';
   if (voiceActive || diag.playbackStatus === 'playing') {
+    if (diag.activeProvider === 'ave-neural') return 'Voice · AVE Neural';
     if (diag.activeProvider === 'cache') return 'Voice · Cached';
     if (diag.activeProvider === 'browser-tts') return 'Voice · Device';
     if (diag.activeProvider === 'gemini-cloud') return 'Voice · Cloud';

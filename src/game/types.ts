@@ -440,6 +440,7 @@ export interface GameSettings {
   anrTemporalEnabled?: boolean;
   afiEnabled?: boolean;
   afiProviderMode?: AFIProviderMode;
+  aveEnabled?: boolean;
 }
 
 export type StreetHierarchy =
@@ -796,4 +797,5 @@ export const DEFAULT_SETTINGS: GameSettings = {
   anrTemporalEnabled: true,
   afiEnabled: true,
   afiProviderMode: 'local-only',
+  aveEnabled: true,
 };
