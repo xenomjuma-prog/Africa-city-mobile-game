@@ -86,7 +86,9 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
               )}
               <span>
                 {voiceDiag.playbackStatus === 'playing'
-                  ? 'Speaking'
+                  ? voiceDiag.activeProvider === 'ave-neural'
+                    ? 'AVE Neural'
+                    : 'Speaking'
                   : voiceDiag.activeProvider === 'subtitle-fallback'
                   ? 'Subtitles'
                   : 'Narration'}

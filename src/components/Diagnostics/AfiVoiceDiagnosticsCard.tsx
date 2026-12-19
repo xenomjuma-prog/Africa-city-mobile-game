@@ -13,9 +13,14 @@ import {
 } from 'lucide-react';
 import { AVECore } from '../../ave/AVECore';
 import { AVEModelManager } from '../../ave/AVEModelManager';
-import { listAVEModels } from '../../ave/AVEVoiceRegistry';
+import {
+  AVE_MAIN_CHARACTER_IDS,
+  getAVEModelSpec,
+  listAVECharacterBindings,
+} from '../../ave/AVEVoiceRegistry';
 import type {
   AVEDiagnosticsSnapshot,
+  AVEMainCharacterId,
   AVEModelDownloadProgress,
   AVEVoiceModelId,
 } from '../../ave/types/AVEVoiceTypes';
@@ -64,19 +69,6 @@ function formatAveEngineLabel(engine: AVEDiagnosticsSnapshot['activeVoiceEngine'
   }
 }
 
-function getAssignedRoleLabel(modelId: AVEVoiceModelId): string {
-  switch (modelId) {
-    case 'en_US-joe-medium':
-      return 'Juma (Male)';
-    case 'en_US-john-medium':
-      return 'Malik (Male)';
-    case 'en_GB-cori-medium':
-      return 'Nadia (Female)';
-    case 'sw_CD-lanfrica-medium':
-      return 'Experimental sw_CD (DRC)';
-  }
-}
-
 export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = ({
   compact = false,
   allowCloud = false,
@@ -115,7 +107,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
     }
   };
 
-  const handleTestCharacter = async (charId: 'juma' | 'malik' | 'nadia') => {
+  const handleTestCharacter = async (charId: AVEMainCharacterId) => {
     setTesting(true);
     setTestResult(null);
     setCompareStatus(null);
@@ -127,22 +119,29 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
     }
   };
 
-  const handleCompareAllThree = () => {
+  const handleCompareSequence = (
+    chars: readonly AVEMainCharacterId[],
+    label: string
+  ) => {
     setTestResult(null);
     setTesting(true);
-    setCompareStatus('Starting sequential comparison: Juma -> Malik -> Nadia...');
-    VoiceService.runAveComparisonSequence(allowCloud, (step) => {
-      if (step.done) {
-        setTesting(false);
-        setCompareStatus('Completed Juma -> Malik -> Nadia playback comparison.');
-      } else {
-        setCompareStatus(
-          `Speaking [${step.displayName}] via ${
-            step.provider ? formatProviderLabel(step.provider) : '...'
-          }: "${step.text}"`
-        );
-      }
-    });
+    setCompareStatus(`Starting sequential comparison: ${label}...`);
+    VoiceService.runAveComparisonSequence(
+      allowCloud,
+      (step) => {
+        if (step.done) {
+          setTesting(false);
+          setCompareStatus(`Completed consecutive playback: ${label}.`);
+        } else {
+          setCompareStatus(
+            `Speaking [${step.displayName}] via ${
+              step.provider ? formatProviderLabel(step.provider) : '...'
+            }: "${step.text}"`
+          );
+        }
+      },
+      chars
+    );
   };
 
   const handleDownloadModel = async (modelId: AVEVoiceModelId) => {
@@ -171,7 +170,18 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
     await VoiceService.refreshCacheCount();
   };
 
-  const models = listAVEModels();
+  const handleDeleteAllModels = async () => {
+    setDownloadErr(null);
+    await AVECore.unloadActiveModel();
+    await AVEModelManager.deleteAllModels();
+    await VoiceService.refreshCacheCount();
+  };
+
+  const characterBindings = listAVECharacterBindings();
+  const swModel = getAVEModelSpec('sw_CD-lanfrica-medium');
+  const swStatus = aveDiag.modelDownloadStatus['sw_CD-lanfrica-medium'];
+  const swDownloading = swStatus?.status === 'downloading' || swStatus?.status === 'verifying';
+  const installedBytesMb = (aveDiag.totalInstalledBytes / (1024 * 1024)).toFixed(1);
   const availMb =
     aveDiag.storageInfo.availableBytes !== null
       ? `${(aveDiag.storageInfo.availableBytes / (1024 * 1024)).toFixed(0)} MB free`
@@ -238,14 +248,16 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
         </div>
       </div>
 
-      {/* Dedicated AVE — Africa Voice Engine Section */}
+      {/* Dedicated AVE — Africa Voice Engine Section (Phase 2: 7 Main Characters) */}
       <div className="rounded-lg border border-sky-400/25 bg-[#0b1320]/70 p-2.5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-sky-300">
             <Cpu className="h-3.5 w-3.5" />
-            <span>AVE · Africa Voice Engine (Phase 1)</span>
+            <span>AVE · Africa Voice Engine (Phase 2 · 7 Main Voices)</span>
           </div>
-          <span className="text-[10px] text-white/65 font-mono-num">{availMb}</span>
+          <span className="text-[10px] text-white/65 font-mono-num">
+            {installedBytesMb} MB used · {availMb}
+          </span>
         </div>
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px] font-mono-num">
@@ -311,7 +323,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
         {aveDiag.activeLoadedModelId && (
           <div className="flex items-center justify-between gap-2 rounded bg-white/5 px-2 py-1 text-[10px]">
             <span className="text-emerald-300 truncate">
-              Loaded in Worker RAM: {aveDiag.activeLoadedModelId}
+              Single Session Active in Worker RAM: {aveDiag.activeLoadedModelId}
             </span>
             <button
               type="button"
@@ -353,33 +365,77 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
           </div>
         )}
 
-        {/* User-Controlled Model Downloads */}
+        {/* Per-Character Registry, Diagnostics & On-Demand Downloads (7 Main Cast) */}
         <div className="space-y-1.5 pt-1 border-t border-white/10">
-          <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-white/65">
-            <HardDrive className="h-3 w-3" />
-            <span>Offline Neural Models (IndexedDB · Excluded from PWA Precache)</span>
+          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-white/65">
+            <span className="flex items-center gap-1.5">
+              <HardDrive className="h-3 w-3" />
+              <span>7 Main Characters · On-Demand Offline Models</span>
+            </span>
+            {aveDiag.totalInstalledBytes > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleDeleteAllModels()}
+                className="normal-case text-[9.5px] text-red-300/90 hover:text-red-200 underline cursor-pointer"
+              >
+                Free All Storage
+              </button>
+            )}
           </div>
 
-          {models.map((m) => {
-            const st = aveDiag.modelDownloadStatus[m.modelId];
-            const sizeMb = (m.onnxBytes / (1024 * 1024)).toFixed(1);
+          {characterBindings.map((b) => {
+            const spec = getAVEModelSpec(b.modelId);
+            const st = aveDiag.modelDownloadStatus[b.modelId];
+            const cDiag = aveDiag.characterDiagnostics[b.characterId];
+            const sizeMb = (spec.onnxBytes / (1024 * 1024)).toFixed(1);
             const busyDownloading = st?.status === 'downloading' || st?.status === 'verifying';
             return (
               <div
-                key={m.modelId}
+                key={b.characterId}
                 className="rounded border border-white/10 bg-black/35 px-2 py-1.5 text-[10px] space-y-1"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">
-                      {getAssignedRoleLabel(m.modelId)} · {m.displayName}
+                    <div className="flex items-center gap-1.5 font-semibold text-white truncate">
+                      <span>{b.displayName}</span>
+                      <span className="text-[9px] font-normal uppercase text-white/50">
+                        {b.gender} · {b.speedScale.toFixed(2)}×
+                      </span>
+                      {b.protectedPhase1 && (
+                        <span className="rounded bg-emerald-500/15 border border-emerald-400/30 px-1 py-0.2 text-[8.5px] text-emerald-200 font-normal">
+                          Tested P1
+                        </span>
+                      )}
                     </div>
                     <div className="text-[9.5px] text-white/55 truncate">
-                      {sizeMb} MB · {m.license.label}
+                      {b.modelId} · {sizeMb} MB · {spec.license.label}
                     </div>
+                    <div className="text-[9px] text-white/45 font-mono-num flex flex-wrap gap-x-2">
+                      <span>Lang: {cDiag?.languageSupport || b.languageSupportLabel}</span>
+                      <span>
+                        Lat: {cDiag?.lastLatencyMs !== null && cDiag?.lastLatencyMs !== undefined ? `${cDiag.lastLatencyMs}ms` : '—'}
+                      </span>
+                      <span>Play: {cDiag?.lastPlaybackStatus || 'idle'}</span>
+                      <span>
+                        Mem: {cDiag?.lastMemoryMb !== null && cDiag?.lastMemoryMb !== undefined ? `${cDiag.lastMemoryMb}MB` : '—'}
+                      </span>
+                    </div>
+                    {cDiag?.lastFallbackReason && (
+                      <div className="text-[9px] text-amber-200/80 truncate">
+                        Fallback: {cDiag.lastFallbackReason}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleTestCharacter(b.characterId)}
+                      title={`Audition ${b.displayName}`}
+                      className="rounded bg-white/10 hover:bg-white/20 p-1 text-[#f3b444] cursor-pointer"
+                    >
+                      <Play className="h-3 w-3" />
+                    </button>
                     {st?.status === 'installed' ? (
                       <>
                         <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
@@ -388,7 +444,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
                         </span>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteModel(m.modelId)}
+                          onClick={() => void handleDeleteModel(b.modelId)}
                           title="Delete cached model"
                           className="rounded bg-white/10 hover:bg-red-500/30 p-1 text-white/75 hover:text-white cursor-pointer"
                         >
@@ -398,7 +454,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
                     ) : busyDownloading ? (
                       <button
                         type="button"
-                        onClick={() => AVEModelManager.cancelDownload(m.modelId)}
+                        onClick={() => AVEModelManager.cancelDownload(b.modelId)}
                         className="inline-flex items-center gap-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 px-1.5 py-0.5 text-[9.5px] text-amber-200 cursor-pointer"
                       >
                         <XCircle className="h-3 w-3" />
@@ -407,7 +463,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
                     ) : (
                       <button
                         type="button"
-                        onClick={() => void handleDownloadModel(m.modelId)}
+                        onClick={() => void handleDownloadModel(b.modelId)}
                         className="inline-flex items-center gap-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 px-2 py-0.5 text-[9.5px] font-semibold text-sky-200 cursor-pointer"
                       >
                         {st?.status === 'interrupted' ? (
@@ -415,45 +471,109 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
                         ) : (
                           <Download className="h-3 w-3" />
                         )}
-                        {st?.status === 'interrupted' ? `Resume (${st.progressPercent}%)` : `Download`}
+                        {st?.status === 'interrupted' ? `Resume (${st.progressPercent}%)` : 'Download'}
                       </button>
                     )}
                   </div>
                 </div>
-                {m.experimental && (
-                  <div className="text-[9.5px] text-amber-200/80 leading-tight">
-                    Congolese Swahili (sw_CD) evaluation model — not Kenyan-trained.
-                  </div>
-                )}
               </div>
             );
           })}
+
+          {/* Optional Experimental Swahili Evaluation Model */}
+          <div className="rounded border border-amber-400/25 bg-amber-950/15 px-2 py-1.5 text-[10px] space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-amber-200 truncate">
+                  Experimental Swahili · {swModel.displayName}
+                </div>
+                <div className="text-[9.5px] text-white/55 truncate">
+                  {(swModel.onnxBytes / (1024 * 1024)).toFixed(1)} MB · {swModel.license.label}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {swStatus?.status === 'installed' ? (
+                  <>
+                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
+                      <ShieldCheck className="h-3 w-3" />
+                      Ready
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteModel('sw_CD-lanfrica-medium')}
+                      title="Delete experimental sw_CD model"
+                      className="rounded bg-white/10 hover:bg-red-500/30 p-1 text-white/75 hover:text-white cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </>
+                ) : swDownloading ? (
+                  <button
+                    type="button"
+                    onClick={() => AVEModelManager.cancelDownload('sw_CD-lanfrica-medium')}
+                    className="inline-flex items-center gap-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 px-1.5 py-0.5 text-[9.5px] text-amber-200 cursor-pointer"
+                  >
+                    <XCircle className="h-3 w-3" />
+                    Pause ({swStatus.progressPercent}%)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadModel('sw_CD-lanfrica-medium')}
+                    className="inline-flex items-center gap-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 px-2 py-0.5 text-[9.5px] font-semibold text-amber-200 cursor-pointer"
+                  >
+                    {swStatus?.status === 'interrupted' ? (
+                      <RotateCcw className="h-3 w-3" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    {swStatus?.status === 'interrupted' ? `Resume (${swStatus.progressPercent}%)` : 'Download'}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="text-[9.5px] text-amber-200/80 leading-tight">
+              Congolese Swahili (sw_CD, DRC) evaluation model only — no native Kenyan Kiswahili (sw-KE) Piper model is published yet.
+            </div>
+          </div>
         </div>
 
-        {/* Audition Controls for Juma, Malik, Nadia */}
+        {/* Consecutive Audition Controls */}
         <div className="space-y-1.5 pt-1 border-t border-white/10">
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['juma', 'malik', 'nadia'] as const).map((charId) => (
-              <button
-                key={charId}
-                type="button"
-                onClick={() => void handleTestCharacter(charId)}
-                className="flex items-center justify-center gap-1 rounded bg-white/10 hover:bg-white/20 border border-white/15 px-2 py-1 text-[10px] font-semibold text-white capitalize cursor-pointer"
-              >
-                <Play className="h-3 w-3 text-[#f3b444]" />
-                <span>{charId}</span>
-              </button>
-            ))}
-          </div>
-
           <button
             type="button"
-            onClick={handleCompareAllThree}
+            onClick={() =>
+              handleCompareSequence(
+                AVE_MAIN_CHARACTER_IDS,
+                'All 7 Voices (Juma → Malik → Nadia → Amina → Victor → Kito → Mama Zawadi)'
+              )
+            }
             className="w-full flex items-center justify-center gap-1.5 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/45 px-2.5 py-1.5 text-[10.5px] font-semibold text-sky-200 cursor-pointer"
           >
             <Volume2 className="h-3.5 w-3.5" />
-            <span>Play Consecutively: Juma → Malik → Nadia</span>
+            <span>Play Consecutively: All 7 Main Voices</span>
           </button>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                handleCompareSequence(['juma', 'malik', 'nadia'], 'Juma → Malik → Nadia (P1)')
+              }
+              className="rounded bg-white/10 hover:bg-white/20 border border-white/15 px-2 py-1 text-[10px] font-semibold text-white cursor-pointer"
+            >
+              Play P1 Trio (3)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleCompareSequence(['amina', 'victor', 'kito', 'mama_zawadi'], 'Amina → Victor → Kito → Mama Zawadi (New 4)')
+              }
+              className="rounded bg-white/10 hover:bg-white/20 border border-white/15 px-2 py-1 text-[10px] font-semibold text-white cursor-pointer"
+            >
+              Play New Cast (4)
+            </button>
+          </div>
 
           {compareStatus && (
             <div className="rounded bg-black/45 border border-sky-400/25 px-2 py-1 text-[10px] text-sky-100 leading-snug">

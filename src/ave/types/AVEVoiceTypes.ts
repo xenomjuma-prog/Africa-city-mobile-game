@@ -1,9 +1,22 @@
 import type { AFILanguage } from '../../afi/types/AFITypes';
 
+export type AVEMainCharacterId =
+  | 'juma'
+  | 'malik'
+  | 'nadia'
+  | 'amina'
+  | 'victor'
+  | 'kito'
+  | 'mama_zawadi';
+
 export type AVEVoiceModelId =
   | 'en_US-joe-medium'
   | 'en_US-john-medium'
   | 'en_GB-cori-medium'
+  | 'en_GB-alba-medium'
+  | 'en_US-norman-medium'
+  | 'en_US-mike-medium'
+  | 'en_US-kristin-medium'
   | 'sw_CD-lanfrica-medium';
 
 export type AVEEngineKind =
@@ -70,12 +83,28 @@ export interface AVEVoiceModelSpec {
 }
 
 export interface AVECharacterVoiceBinding {
-  characterId: 'juma' | 'malik' | 'nadia';
+  characterId: AVEMainCharacterId;
   displayName: string;
   gender: 'male' | 'female';
   modelId: AVEVoiceModelId;
   speedScale: number;
+  languageSupportLabel: string;
   personaNotes: string;
+  protectedPhase1?: boolean;
+}
+
+export interface AVECharacterStatusSummary {
+  characterId: AVEMainCharacterId;
+  displayName: string;
+  modelId: AVEVoiceModelId;
+  languageSupport: string;
+  downloadStatus: AVEDownloadStatus;
+  lastLatencyMs: number | null;
+  lastPlaybackStatus: 'idle' | 'playing' | 'paused' | 'completed' | 'error';
+  lastFallbackReason: string | null;
+  lastMemoryMb: number | null;
+  lastSpokenAt: number | null;
+  protectedPhase1: boolean;
 }
 
 export interface AVEModelDownloadProgress {
@@ -187,6 +216,8 @@ export interface AVEDiagnosticsSnapshot {
   selectedLanguage: string | null;
   runtimeStatus: AVERuntimeStatus;
   modelDownloadStatus: Record<AVEVoiceModelId, AVEModelStatusSummary>;
+  characterDiagnostics: Record<AVEMainCharacterId, AVECharacterStatusSummary>;
+  totalInstalledBytes: number;
   modelLoadStatus: AVELoadStatus;
   activeLoadedModelId: AVEVoiceModelId | null;
   synthesisLatencyMs: number | null;

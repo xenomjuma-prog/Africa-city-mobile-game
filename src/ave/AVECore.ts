@@ -122,7 +122,7 @@ class AVECoreService {
     await this.initialize();
     const binding = getAVECharacterBinding(speakerId);
     if (!binding) {
-      return { ok: false, reason: `Character '${speakerId}' is not part of AVE Phase 1.` };
+      return { ok: false, reason: `Character '${speakerId}' is not one of the 7 AVE main cast members.` };
     }
     if (!AVEModelManager.isModelInstalledSync(binding.modelId)) {
       return { ok: false, modelId: binding.modelId, reason: `Model '${binding.modelId}' not downloaded yet.` };
@@ -148,7 +148,7 @@ class AVECoreService {
 
     AVEDiagnostics.update({
       selectedCharacter: binding?.displayName || request.speakerId,
-      selectedCharacterId: request.speakerId,
+      selectedCharacterId: binding?.characterId || request.speakerId,
       selectedModel: plan.primaryModelId,
       selectedLanguage: plan.detectedLanguage,
       lastLimitationWarning: plan.limitationWarning,
@@ -157,6 +157,12 @@ class AVECoreService {
     if (!this.enabled) {
       const reason = 'AVE neural engine is toggled off.';
       AVEDiagnostics.update({ fallbackReason: reason });
+      if (binding) {
+        AVEDiagnostics.updateCharacterStatus(binding.characterId, {
+          lastFallbackReason: reason,
+          lastPlaybackStatus: 'idle',
+        });
+      }
       return {
         ok: false,
         routingPlan: plan,
@@ -168,6 +174,12 @@ class AVECoreService {
     if (!this.provider.isAvailable()) {
       const reason = 'Web Worker / WebAssembly neural synthesis unavailable in this runtime.';
       AVEDiagnostics.update({ fallbackReason: reason });
+      if (binding) {
+        AVEDiagnostics.updateCharacterStatus(binding.characterId, {
+          lastFallbackReason: reason,
+          lastPlaybackStatus: 'error',
+        });
+      }
       return {
         ok: false,
         routingPlan: plan,
@@ -177,7 +189,7 @@ class AVECoreService {
     }
 
     if (!binding) {
-      const reason = `Phase 1 AVE neural prototype covers Juma, Malik, and Nadia; '${request.speakerId}' uses fallback speech.`;
+      const reason = `AVE covers the 7 main Mji Mkuu cast members; '${request.speakerId}' uses fallback speech.`;
       AVEDiagnostics.update({ fallbackReason: reason });
       return {
         ok: false,
@@ -193,6 +205,10 @@ class AVECoreService {
         plan.limitationWarning ||
         `Required neural model '${binding.modelId}' is not installed.`;
       AVEDiagnostics.update({ fallbackReason: firstReason });
+      AVEDiagnostics.updateCharacterStatus(binding.characterId, {
+        lastFallbackReason: firstReason,
+        lastPlaybackStatus: 'idle',
+      });
       return {
         ok: false,
         routingPlan: plan,
@@ -239,6 +255,12 @@ class AVECoreService {
         fallbackReason: null,
         lastLimitationWarning: plan.limitationWarning,
       });
+      AVEDiagnostics.updateCharacterStatus(binding.characterId, {
+        lastLatencyMs: totalSynthMs,
+        lastMemoryMb: peakMem ?? AVEDiagnostics.getSnapshot().peakMemoryMb,
+        lastFallbackReason: null,
+        lastSpokenAt: Date.now(),
+      });
 
       return {
         ok: true,
@@ -266,6 +288,10 @@ class AVECoreService {
         err instanceof Error ? `AVE synthesis error: ${err.message}` : 'AVE neural synthesis failed.';
       AVEDiagnostics.update({
         fallbackReason: reason,
+      });
+      AVEDiagnostics.updateCharacterStatus(binding.characterId, {
+        lastFallbackReason: reason,
+        lastPlaybackStatus: 'error',
       });
       return {
         ok: false,

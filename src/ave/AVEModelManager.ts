@@ -662,6 +662,20 @@ class AVEModelManagerImpl {
     this.installedIdsCache.delete(modelId);
     await this.refreshStatus();
   }
+
+  getTotalInstalledBytes(): number {
+    return AVEDiagnostics.getSnapshot().totalInstalledBytes;
+  }
+
+  async deleteAllModels(): Promise<void> {
+    for (const id of AVE_ALL_MODEL_IDS) {
+      this.cancelDownload(id);
+      await this.idbDelete(AVE_STORE_MODELS, id);
+      await this.idbDelete(AVE_STORE_PARTIAL, id);
+    }
+    this.installedIdsCache.clear();
+    await this.refreshStatus();
+  }
 }
 
 export const AVEModelManager = new AVEModelManagerImpl();

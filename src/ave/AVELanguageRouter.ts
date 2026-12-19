@@ -10,7 +10,12 @@ import type {
 const SWAHILI_TOKENS = new Set([
   'karibu',
   'habari',
+  'hujambo',
+  'sijambo',
   'asante',
+  'nakushukuru',
+  'shukrani',
+  'samahani',
   'sawa',
   'leo',
   'kesho',
@@ -23,6 +28,8 @@ const SWAHILI_TOKENS = new Set([
   'nyumbani',
   'nyumba',
   'rafiki',
+  'mwenzangu',
+  'ndugu',
   'kituo',
   'kituoni',
   'jambo',
@@ -34,6 +41,9 @@ const SWAHILI_TOKENS = new Set([
   'mama',
   'baba',
   'twende',
+  'tukutane',
+  'tupatane',
+  'nimefika',
   'vipi',
   'shikamoo',
   'marahaba',
@@ -59,6 +69,7 @@ const SWAHILI_TOKENS = new Set([
   'usiku',
   'tafadhali',
   'pole',
+  'usijali',
   'hongera',
   'barabara',
   'gari',
@@ -68,8 +79,6 @@ const SWAHILI_TOKENS = new Set([
   'fedha',
   'soko',
   'duka',
-  'rafiki',
-  'ndugu',
   'hii',
   'ile',
   'hiyo',
@@ -90,6 +99,11 @@ const SWAHILI_TOKENS = new Set([
   'kuja',
   'tutaonana',
   'baadaye',
+  'kiongozi',
+  'vijana',
+  'watu',
+  'mambo',
+  'shule',
 ]);
 
 const SHENG_TOKENS = new Set([
@@ -119,7 +133,6 @@ const SHENG_TOKENS = new Set([
   'safi',
   'form',
   'gani',
-  'maze',
   'bro',
   'msee',
   'wasee',
@@ -127,6 +140,15 @@ const SHENG_TOKENS = new Set([
   'pande',
   'kiwanja',
   'mwendo',
+  'jamaa',
+  'kibanda',
+  'mutura',
+  'bazenga',
+  'cheza',
+  'piga',
+  'stori',
+  'kwa',
+  'shwari',
 ]);
 
 function tokenizeWords(text: string): string[] {
@@ -161,11 +183,66 @@ export function classifyClauseLanguage(
 }
 
 /**
+ * Splits a sentence at commas ONLY when adjacent clauses genuinely switch between
+ * English and Kiswahili/Sheng (preserving natural English phrasing on English commas).
+ */
+function splitConversationalClauses(text: string): string[] {
+  const primary = text
+    .split(/(?<=[.!?])\s+|(?<=—)\s*|(?<=;)\s+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  const base = primary.length > 0 ? primary : [text.trim()];
+  const result: string[] = [];
+
+  for (const sentence of base) {
+    if (!sentence.includes(',')) {
+      result.push(sentence);
+      continue;
+    }
+    const commaParts = sentence
+      .split(/\s*,\s*/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    if (commaParts.length < 2) {
+      result.push(sentence);
+      continue;
+    }
+
+    const tags = commaParts.map((part) => classifyClauseLanguage(part, 'auto'));
+    const hasEnglishClause = tags.some((t) => t.lang === 'en' && t.swCount === 0 && t.shengCount === 0 && tokenizeWords(commaParts[tags.indexOf(t)]).length >= 3);
+    const hasSwahiliClause = tags.some((t) => t.lang === 'sw' || t.swRatio >= 0.5);
+
+    if (hasEnglishClause && hasSwahiliClause) {
+      // Group consecutive same-language comma clauses to avoid choppy 1-word splits
+      let buffer = commaParts[0];
+      let bufLang = tags[0].lang === 'en' ? 'en' : 'sw';
+      for (let i = 1; i < commaParts.length; i++) {
+        const partLang = tags[i].lang === 'en' ? 'en' : 'sw';
+        if (partLang === bufLang) {
+          buffer = `${buffer}, ${commaParts[i]}`;
+        } else {
+          result.push(buffer);
+          buffer = commaParts[i];
+          bufLang = partLang;
+        }
+      }
+      result.push(buffer);
+    } else {
+      result.push(sentence);
+    }
+  }
+
+  return result.filter(Boolean);
+}
+
+/**
  * Evaluates text WITHOUT rewriting or translating dialogue and produces an honest routing plan.
  * Supports:
- * - English -> Character's primary English Piper voice model
+ * - English -> Character's unique primary English Piper voice model
  * - Kiswahili -> Optional sw_CD-lanfrica-medium (explicitly flagged as Congolese Swahili, NOT Kenyan)
- * - Sheng -> Preserves original text and performs clause-level English / Swahili code-switch routing
+ * - Sheng -> Preserves original text and performs conversational clause-level code-switch routing
  */
 export function routeLanguageForAVE(params: {
   speakerId: string;
@@ -188,20 +265,14 @@ export function routeLanguageForAVE(params: {
       primaryModelId: null,
       segments: [],
       limitationWarning:
-        `Character '${speakerId}' uses existing VoiceService synthesis in Phase 1 (AVE Phase 1 covers Juma, Malik, and Nadia).`,
+        `Character '${speakerId}' uses existing VoiceService synthesis (AVE Phase 2 covers all 7 main Mji Mkuu cast members).`,
     };
   }
 
   const englishInstalled = installedModelIds.has(binding.modelId);
   const swahiliInstalled = installedModelIds.has('sw_CD-lanfrica-medium');
 
-  // Split at sentence/clause punctuation while preserving natural cadence
-  const rawClauses = text
-    .split(/(?<=[.!?])\s+|(?<=—)\s*|(?<=;)\s+/)
-    .map((c) => c.trim())
-    .filter(Boolean);
-
-  const clauses = rawClauses.length > 0 ? rawClauses : [text.trim()];
+  const clauses = splitConversationalClauses(text);
   const segments: AVELanguageSegment[] = [];
   const warnings: string[] = [];
 
@@ -210,7 +281,10 @@ export function routeLanguageForAVE(params: {
   let anySheng = false;
 
   for (const clause of clauses) {
-    const info = classifyClauseLanguage(clause, requestedLanguage);
+    // Allow auto code-switch detection inside multi-clause Sheng lines
+    const clauseHint: AVELanguageCode =
+      requestedLanguage === 'sheng' && clauses.length > 1 ? 'auto' : requestedLanguage;
+    const info = classifyClauseLanguage(clause, clauseHint);
     const normalizedText = normalizeTextForAVE(clause);
     if (!normalizedText) continue;
 
@@ -236,7 +310,7 @@ export function routeLanguageForAVE(params: {
           targetModelId: 'sw_CD-lanfrica-medium',
           supportedNaturally: true,
           limitationReason:
-            'Experimental routing via Congolese Swahili (sw_CD-lanfrica-medium) — not trained on Kenyan coastal or Nairobi Kiswahili.',
+            'Experimental Kiswahili via Congolese Swahili (sw_CD-lanfrica-medium, DRC) — no native Kenyan Kiswahili (sw-KE) Piper model is published yet.',
         });
       } else {
         segments.push({
@@ -246,14 +320,13 @@ export function routeLanguageForAVE(params: {
           targetModelId: binding.modelId,
           supportedNaturally: false,
           limitationReason:
-            'Kiswahili line cannot be naturally synthesized by English Piper models and experimental sw_CD model is not downloaded (and no Kenyan Kiswahili Piper model exists yet).',
+            'Kiswahili dialogue is NOT silently routed to an English voice model. Download optional experimental sw_CD-lanfrica-medium (Congolese Swahili) or use fallback speech until a native Kenyan Kiswahili model is available.',
         });
       }
     } else {
-      // Sheng: preserve original text verbatim and code-switch honestly
+      // Sheng: preserve original text verbatim and code-switch conversationally
       anySheng = true;
       if (info.swRatio < 0.45 && englishInstalled) {
-        // Light English-dominant Sheng (e.g. "Sasa boss, let's check the matatu stage")
         segments.push({
           text: clause,
           normalizedText,
@@ -281,7 +354,7 @@ export function routeLanguageForAVE(params: {
           targetModelId: binding.modelId,
           supportedNaturally: false,
           limitationReason:
-            'Heavy Sheng/Kiswahili clause cannot be pronounced cleanly without a native Kenyan Swahili/Sheng voice model; falling back transparently.',
+            'Heavy Sheng/Kiswahili clause cannot be pronounced naturally without a native Kenyan Swahili/Sheng voice model; falling back transparently.',
         });
       }
     }
@@ -297,19 +370,22 @@ export function routeLanguageForAVE(params: {
     }
   }
 
-  const detectedLanguage: 'en' | 'sw' | 'sheng' = anySheng
-    ? 'sheng'
-    : anySw && !anyEn
-    ? 'sw'
-    : anySw && anyEn
-    ? 'sheng'
-    : 'en';
+  const detectedLanguage: 'en' | 'sw' | 'sheng' =
+    requestedLanguage === 'sheng'
+      ? 'sheng'
+      : anySheng
+      ? 'sheng'
+      : anySw && !anyEn
+      ? 'sw'
+      : anySw && anyEn
+      ? 'sheng'
+      : 'en';
 
   const codeSwitched =
     new Set(segments.map((s) => s.targetModelId)).size > 1 || (anySw && anyEn) || anySheng;
 
   return {
-    characterId: speakerId,
+    characterId: binding.characterId,
     originalText: text,
     requestedLanguage,
     detectedLanguage,

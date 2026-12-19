@@ -17,11 +17,18 @@ export function normalizeTextForAVE(rawText: string): string {
     return `${cleanNum} shillings`;
   });
 
-  // Expand common spoken city/transit acronyms gently for clearer phonemization
+  // Expand common spoken city/transit acronyms and titles gently for clearer phonemization
   out = out
     .replace(/\bCBD\b/g, 'C B D')
     .replace(/\bM\.K\.I\.A\.?\b/gi, 'M K I A')
     .replace(/\bSACCO\b/g, 'sacco')
+    .replace(/\bMr\./g, 'Mister')
+    .replace(/\bMrs\./g, 'Missus')
+    .replace(/\bDr\./g, 'Doctor')
+    .replace(/\bHon\./g, 'Honorable')
+    .replace(/\bStn\./gi, 'Station')
+    .replace(/\bAve\./gi, 'Avenue')
+    .replace(/\bRd\./gi, 'Road')
     .replace(/\bmatatu\b/gi, 'mah-tah-too')
     .replace(/\bNganya\b/gi, 'nganya');
 

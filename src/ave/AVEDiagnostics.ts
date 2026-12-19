@@ -1,6 +1,13 @@
-import { AVE_ALL_MODEL_IDS, AVE_VOICE_MODELS } from './AVEVoiceRegistry';
+import {
+  AVE_ALL_MODEL_IDS,
+  AVE_CHARACTER_BINDINGS,
+  AVE_MAIN_CHARACTER_IDS,
+  AVE_VOICE_MODELS,
+} from './AVEVoiceRegistry';
 import type {
+  AVECharacterStatusSummary,
   AVEDiagnosticsSnapshot,
+  AVEMainCharacterId,
   AVEModelStatusSummary,
   AVEVoiceModelId,
 } from './types/AVEVoiceTypes';
@@ -25,6 +32,37 @@ function createInitialModelSummaries(): Record<AVEVoiceModelId, AVEModelStatusSu
   return out;
 }
 
+function createInitialCharacterSummaries(): Record<AVEMainCharacterId, AVECharacterStatusSummary> {
+  const out = {} as Record<AVEMainCharacterId, AVECharacterStatusSummary>;
+  for (const charId of AVE_MAIN_CHARACTER_IDS) {
+    const b = AVE_CHARACTER_BINDINGS[charId];
+    out[charId] = {
+      characterId: charId,
+      displayName: b.displayName,
+      modelId: b.modelId,
+      languageSupport: b.languageSupportLabel,
+      downloadStatus: 'not_downloaded',
+      lastLatencyMs: null,
+      lastPlaybackStatus: 'idle',
+      lastFallbackReason: null,
+      lastMemoryMb: null,
+      lastSpokenAt: null,
+      protectedPhase1: Boolean(b.protectedPhase1),
+    };
+  }
+  return out;
+}
+
+function computeTotalInstalledBytes(
+  statuses: Record<AVEVoiceModelId, AVEModelStatusSummary>
+): number {
+  let total = 0;
+  for (const id of AVE_ALL_MODEL_IDS) {
+    total += statuses[id]?.installedBytes || 0;
+  }
+  return total;
+}
+
 class AVEDiagnosticsStore {
   private listeners = new Set<AVEListerner>();
   private snapshot: AVEDiagnosticsSnapshot = {
@@ -36,6 +74,8 @@ class AVEDiagnosticsStore {
     selectedLanguage: null,
     runtimeStatus: 'not_cached',
     modelDownloadStatus: createInitialModelSummaries(),
+    characterDiagnostics: createInitialCharacterSummaries(),
+    totalInstalledBytes: 0,
     modelLoadStatus: 'unloaded',
     activeLoadedModelId: null,
     synthesisLatencyMs: null,
@@ -71,6 +111,7 @@ class AVEDiagnosticsStore {
     return {
       ...this.snapshot,
       modelDownloadStatus: { ...this.snapshot.modelDownloadStatus },
+      characterDiagnostics: { ...this.snapshot.characterDiagnostics },
       storageInfo: { ...this.snapshot.storageInfo },
     };
   }
@@ -87,12 +128,44 @@ class AVEDiagnosticsStore {
     modelId: AVEVoiceModelId,
     patch: Partial<AVEModelStatusSummary>
   ): void {
+    const nextModelStatuses: Record<AVEVoiceModelId, AVEModelStatusSummary> = {
+      ...this.snapshot.modelDownloadStatus,
+      [modelId]: {
+        ...this.snapshot.modelDownloadStatus[modelId],
+        ...patch,
+      },
+    };
+    const nextCharDiagnostics = { ...this.snapshot.characterDiagnostics };
+    const updatedStatus = nextModelStatuses[modelId].status;
+    for (const charId of AVE_MAIN_CHARACTER_IDS) {
+      if (nextCharDiagnostics[charId].modelId === modelId) {
+        nextCharDiagnostics[charId] = {
+          ...nextCharDiagnostics[charId],
+          downloadStatus: updatedStatus,
+        };
+      }
+    }
     this.snapshot = {
       ...this.snapshot,
-      modelDownloadStatus: {
-        ...this.snapshot.modelDownloadStatus,
-        [modelId]: {
-          ...this.snapshot.modelDownloadStatus[modelId],
+      modelDownloadStatus: nextModelStatuses,
+      characterDiagnostics: nextCharDiagnostics,
+      totalInstalledBytes: computeTotalInstalledBytes(nextModelStatuses),
+    };
+    this.emit();
+  }
+
+  updateCharacterStatus(
+    characterId: AVEMainCharacterId,
+    patch: Partial<AVECharacterStatusSummary>
+  ): void {
+    const existing = this.snapshot.characterDiagnostics[characterId];
+    if (!existing) return;
+    this.snapshot = {
+      ...this.snapshot,
+      characterDiagnostics: {
+        ...this.snapshot.characterDiagnostics,
+        [characterId]: {
+          ...existing,
           ...patch,
         },
       },
