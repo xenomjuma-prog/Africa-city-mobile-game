@@ -54,9 +54,10 @@ function createInitialCharacterSummaries(): Record<AVEMainCharacterId, AVECharac
 }
 
 function computeTotalInstalledBytes(
-  statuses: Record<AVEVoiceModelId, AVEModelStatusSummary>
+  statuses: Record<AVEVoiceModelId, AVEModelStatusSummary>,
+  swahiliInstalledBytes: number
 ): number {
-  let total = 0;
+  let total = swahiliInstalledBytes || 0;
   for (const id of AVE_ALL_MODEL_IDS) {
     total += statuses[id]?.installedBytes || 0;
   }
@@ -68,10 +69,17 @@ class AVEDiagnosticsStore {
   private snapshot: AVEDiagnosticsSnapshot = {
     aveEnabled: true,
     activeVoiceEngine: 'none',
+    activeLanguageProvider: 'none',
+    activeVoiceLabel: null,
     selectedCharacter: null,
     selectedCharacterId: null,
     selectedModel: null,
     selectedLanguage: null,
+    kenyanSwahiliAvailable: false,
+    shengRoutingStatus: 'English + Kenyan dictionary only (download Nano Swahili for Kenyan Kiswahili/Sheng)',
+    swahiliModelStatus: 'not_downloaded',
+    swahiliInstalledBytes: 0,
+    swahiliLoaded: false,
     runtimeStatus: 'not_cached',
     modelDownloadStatus: createInitialModelSummaries(),
     characterDiagnostics: createInitialCharacterSummaries(),
@@ -88,6 +96,9 @@ class AVEDiagnosticsStore {
       typeof (navigator as Navigator & { deviceMemory?: number }).deviceMemory === 'number' &&
       ((navigator as Navigator & { deviceMemory?: number }).deviceMemory as number) < 3,
     workerBusy: false,
+    cacheHits: 0,
+    lastSuccessfulPlaybackAt: null,
+    lastSuccessfulPlaybackSummary: null,
     fallbackReason: null,
     lastLimitationWarning: null,
     storageInfo: {
@@ -117,9 +128,34 @@ class AVEDiagnosticsStore {
   }
 
   update(patch: Partial<AVEDiagnosticsSnapshot>): void {
+    const nextSwBytes =
+      typeof patch.swahiliInstalledBytes === 'number'
+        ? patch.swahiliInstalledBytes
+        : this.snapshot.swahiliInstalledBytes;
     this.snapshot = {
       ...this.snapshot,
       ...patch,
+      totalInstalledBytes: computeTotalInstalledBytes(
+        patch.modelDownloadStatus ?? this.snapshot.modelDownloadStatus,
+        nextSwBytes
+      ),
+    };
+    this.emit();
+  }
+
+  incrementCacheHit(): void {
+    this.snapshot = {
+      ...this.snapshot,
+      cacheHits: this.snapshot.cacheHits + 1,
+    };
+    this.emit();
+  }
+
+  recordSuccessfulPlayback(summary: string): void {
+    this.snapshot = {
+      ...this.snapshot,
+      lastSuccessfulPlaybackAt: Date.now(),
+      lastSuccessfulPlaybackSummary: summary,
     };
     this.emit();
   }
@@ -149,7 +185,10 @@ class AVEDiagnosticsStore {
       ...this.snapshot,
       modelDownloadStatus: nextModelStatuses,
       characterDiagnostics: nextCharDiagnostics,
-      totalInstalledBytes: computeTotalInstalledBytes(nextModelStatuses),
+      totalInstalledBytes: computeTotalInstalledBytes(
+        nextModelStatuses,
+        this.snapshot.swahiliInstalledBytes
+      ),
     };
     this.emit();
   }

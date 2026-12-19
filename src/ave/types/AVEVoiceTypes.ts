@@ -21,10 +21,20 @@ export type AVEVoiceModelId =
 
 export type AVEEngineKind =
   | 'ave-piper-wasm'
+  | 'ave-nano-swahili-wasm'
   | 'cached-audio'
   | 'gemini-cloud'
   | 'browser-tts'
   | 'subtitle-fallback'
+  | 'none';
+
+export type AVELanguageTag = 'en' | 'sw_standard' | 'sw_ke' | 'sheng' | 'mixed';
+
+export type AVELanguageProviderKind =
+  | 'piper-english'
+  | 'nano-swahili'
+  | 'piper-sw_cd-experimental'
+  | 'fallback'
   | 'none';
 
 export type AVELanguageCode = AFILanguage | 'auto';
@@ -158,8 +168,11 @@ export interface AVEModelStatusSummary {
 export interface AVELanguageSegment {
   text: string;
   normalizedText: string;
-  detectedLang: 'en' | 'sw' | 'sheng';
+  detectedLang: 'en' | 'sw_standard' | 'sw_ke' | 'sheng';
+  providerKind: AVELanguageProviderKind;
   targetModelId: AVEVoiceModelId;
+  voiceLabel: string;
+  nanoSwahiliVoice?: 'baraka' | 'zawadi';
   supportedNaturally: boolean;
   limitationReason: string | null;
 }
@@ -168,7 +181,10 @@ export interface AVELanguageRoutingPlan {
   characterId: string;
   originalText: string;
   requestedLanguage: AVELanguageCode;
-  detectedLanguage: 'en' | 'sw' | 'sheng';
+  detectedLanguage: AVELanguageTag;
+  activeLanguageProvider: AVELanguageProviderKind;
+  kenyanSwahiliAvailable: boolean;
+  shengRoutingStatus: string;
   codeSwitched: boolean;
   preservedOriginalText: boolean;
   canSynthesizeWithAVE: boolean;
@@ -201,6 +217,8 @@ export interface AVESynthesisResult {
   channels?: number;
   durationMs?: number;
   modelId?: AVEVoiceModelId;
+  providerKind?: AVELanguageProviderKind;
+  voiceLabel?: string;
   routingPlan: AVELanguageRoutingPlan;
   metrics?: AVESynthesisMetrics;
   limitationWarning: string | null;
@@ -210,10 +228,17 @@ export interface AVESynthesisResult {
 export interface AVEDiagnosticsSnapshot {
   aveEnabled: boolean;
   activeVoiceEngine: AVEEngineKind;
+  activeLanguageProvider: AVELanguageProviderKind;
+  activeVoiceLabel: string | null;
   selectedCharacter: string | null;
   selectedCharacterId: string | null;
   selectedModel: AVEVoiceModelId | null;
   selectedLanguage: string | null;
+  kenyanSwahiliAvailable: boolean;
+  shengRoutingStatus: string;
+  swahiliModelStatus: AVEDownloadStatus;
+  swahiliInstalledBytes: number;
+  swahiliLoaded: boolean;
   runtimeStatus: AVERuntimeStatus;
   modelDownloadStatus: Record<AVEVoiceModelId, AVEModelStatusSummary>;
   characterDiagnostics: Record<AVEMainCharacterId, AVECharacterStatusSummary>;
@@ -227,6 +252,9 @@ export interface AVEDiagnosticsSnapshot {
   peakMemoryMb: number | null;
   lowMemoryMode: boolean;
   workerBusy: boolean;
+  cacheHits: number;
+  lastSuccessfulPlaybackAt: number | null;
+  lastSuccessfulPlaybackSummary: string | null;
   fallbackReason: string | null;
   lastLimitationWarning: string | null;
   storageInfo: AVEStorageEstimateInfo;

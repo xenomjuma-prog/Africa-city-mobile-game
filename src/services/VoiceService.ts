@@ -18,7 +18,15 @@ import {
   getAVECharacterBinding,
   resolveAVECharacterId,
 } from '../ave/AVEVoiceRegistry';
-import type { AVEMainCharacterId, AVEVoiceModelId } from '../ave/types/AVEVoiceTypes';
+import { routeLanguageForAVE } from '../ave/AVELanguageRouter';
+import { AVEModelManager } from '../ave/AVEModelManager';
+import { NanoSwahiliModelManager } from '../ave/swahili/NanoSwahiliModelManager';
+import type {
+  AVELanguageProviderKind,
+  AVELanguageTag,
+  AVEMainCharacterId,
+  AVEVoiceModelId,
+} from '../ave/types/AVEVoiceTypes';
 import { SaveService } from './SaveService';
 
 export type { VoiceErrorCode, VoicePlaybackMode, VoicePlaybackResult, VoiceDiagnosticsSnapshot };
@@ -34,6 +42,21 @@ export function buildAveAudioCacheKey(
   text: string
 ): string {
   return `ave:${characterId}:${modelId}:${speedScale.toFixed(2)}:${text.trim()}`;
+}
+
+/**
+ * Character-, provider-, voice-, and language-scoped IndexedDB cache key for Phase 3
+ * Kenyan Kiswahili, Sheng, and code-switched clips so cache isolation stays strict.
+ */
+export function buildAveLanguageCacheKey(
+  characterId: AVEMainCharacterId,
+  providerKind: AVELanguageProviderKind,
+  voiceOrModel: string,
+  lang: AVELanguageTag,
+  speedScale: number,
+  text: string
+): string {
+  return `ave:${characterId}:${providerKind}:${voiceOrModel}:${lang}:${speedScale.toFixed(2)}:${text.trim()}`;
 }
 
 type DiagnosticsListener = (snapshot: VoiceDiagnosticsSnapshot) => void;
@@ -728,32 +751,68 @@ class VoiceServiceImpl {
 
     if (aveBinding && AVECore.isEnabled()) {
       await AVECore.initialize();
-      const aveCacheKey = buildAveAudioCacheKey(
+      const installedAveIds = AVEModelManager.getInstalledModelIds();
+      const nanoInstalled = NanoSwahiliModelManager.isInstalledSync();
+      const previewPlan = routeLanguageForAVE({
+        speakerId: aveBinding.characterId,
+        text: clean,
+        requestedLanguage: requestedLang,
+        installedModelIds: installedAveIds,
+        nanoSwahiliInstalled: nanoInstalled,
+      });
+
+      const aveEnCacheKey = buildAveAudioCacheKey(
         aveBinding.characterId,
         aveBinding.modelId,
         aveBinding.speedScale,
         clean
       );
+      const isPureEnglishPlan =
+        previewPlan.detectedLanguage === 'en' && !previewPlan.codeSwitched;
+      const previewVoiceKey =
+        previewPlan.segments[0]?.nanoSwahiliVoice ||
+        previewPlan.primaryModelId ||
+        aveBinding.modelId;
+      const aveCacheKey = isPureEnglishPlan
+        ? aveEnCacheKey
+        : buildAveLanguageCacheKey(
+            aveBinding.characterId,
+            previewPlan.activeLanguageProvider,
+            previewVoiceKey,
+            previewPlan.detectedLanguage,
+            aveBinding.speedScale,
+            clean
+          );
+
       const cachedAve = await SaveService.getCachedTtsAudio(aveCacheKey);
       if (seq !== this.requestSeq) {
         queueDone?.();
         return { played: false, source: 'subtitle-fallback', legacySource: 'offline-cadence' };
       }
-      if (cachedAve && (requestedLang === 'en' || requestedLang === 'auto') && !aveBinding.modelId.startsWith('sw_')) {
+      if (cachedAve && (isPureEnglishPlan ? (requestedLang === 'en' || requestedLang === 'auto') && !aveBinding.modelId.startsWith('sw_') : previewPlan.canSynthesizeWithAVE)) {
+        const cachedSampleRate =
+          previewPlan.activeLanguageProvider === 'nano-swahili' || previewPlan.detectedLanguage === 'mixed'
+            ? 24000
+            : 22050;
         let cachedAveResult: VoicePlaybackResult | null = null;
-        const playRes = await this.playAudioPayload(cachedAve, seq, 'audio/wav', 22050, 1, () => {
+        const playRes = await this.playAudioPayload(cachedAve, seq, 'audio/wav', cachedSampleRate, 1, () => {
           AVEDiagnostics.updateCharacterStatus(aveBinding.characterId, {
             lastPlaybackStatus: 'completed',
           });
           if (cachedAveResult) finishOnce(cachedAveResult);
         });
         if (playRes.ok) {
+          AVEDiagnostics.incrementCacheHit();
+          const voiceLabel = previewPlan.segments[0]?.voiceLabel || aveBinding.modelId;
+          AVEDiagnostics.recordSuccessfulPlayback(
+            `${aveBinding.displayName} · ${previewPlan.detectedLanguage} (cached · ${voiceLabel})`
+          );
           cachedAveResult = {
             played: true,
             source: 'ave-neural',
             legacySource: 'cache',
             durationMs: playRes.durationMs,
-            formatNote: `AVE Neural Cache (${aveBinding.characterId} · ${aveBinding.modelId}) · ${playRes.formatNote}`,
+            formatNote: `AVE Neural Cache (${aveBinding.characterId} · ${voiceLabel} · ${previewPlan.detectedLanguage}) · ${playRes.formatNote}`,
           };
           this.emitDiagnostics({
             activeProvider: 'ave-neural',
@@ -762,10 +821,12 @@ class VoiceServiceImpl {
           });
           AVEDiagnostics.update({
             activeVoiceEngine: 'cached-audio',
+            activeLanguageProvider: previewPlan.activeLanguageProvider,
+            activeVoiceLabel: voiceLabel,
             selectedCharacter: aveBinding.displayName,
             selectedCharacterId: aveBinding.characterId,
-            selectedModel: aveBinding.modelId,
-            selectedLanguage: 'en (cached)',
+            selectedModel: previewPlan.primaryModelId || aveBinding.modelId,
+            selectedLanguage: `${previewPlan.detectedLanguage} (cached)`,
             audioDurationMs: playRes.durationMs,
             audioPlaybackStatus: 'playing',
             fallbackReason: null,
@@ -792,17 +853,28 @@ class VoiceServiceImpl {
       }
 
       if (aveRes.ok && aveRes.wavBase64) {
-        if (!aveRes.routingPlan.codeSwitched && aveRes.routingPlan.detectedLanguage === 'en') {
-          const targetKey = buildAveAudioCacheKey(
-            aveBinding.characterId,
-            aveRes.modelId || aveBinding.modelId,
-            aveBinding.speedScale,
-            clean
-          );
-          void SaveService.cacheTtsAudio(targetKey, aveRes.wavBase64).then(() => {
-            void this.refreshCacheCount();
-          });
-        }
+        const isEnSingle =
+          !aveRes.routingPlan.codeSwitched && aveRes.routingPlan.detectedLanguage === 'en';
+        const targetKey = isEnSingle
+          ? buildAveAudioCacheKey(
+              aveBinding.characterId,
+              aveRes.modelId || aveBinding.modelId,
+              aveBinding.speedScale,
+              clean
+            )
+          : buildAveLanguageCacheKey(
+              aveBinding.characterId,
+              aveRes.routingPlan.activeLanguageProvider,
+              aveRes.routingPlan.segments[0]?.nanoSwahiliVoice ||
+                aveRes.modelId ||
+                aveBinding.modelId,
+              aveRes.routingPlan.detectedLanguage,
+              aveBinding.speedScale,
+              clean
+            );
+        void SaveService.cacheTtsAudio(targetKey, aveRes.wavBase64).then(() => {
+          void this.refreshCacheCount();
+        });
         let neuralResult: VoicePlaybackResult | null = null;
         const playRes = await this.playAudioPayload(
           aveRes.wavBase64,
@@ -818,12 +890,16 @@ class VoiceServiceImpl {
           }
         );
         if (playRes.ok) {
+          const usedLabel = aveRes.voiceLabel || aveRes.modelId || aveBinding.modelId;
+          AVEDiagnostics.recordSuccessfulPlayback(
+            `${aveBinding.displayName} · ${aveRes.routingPlan.detectedLanguage} (${usedLabel})`
+          );
           neuralResult = {
             played: true,
             source: 'ave-neural',
             legacySource: 'cache',
             durationMs: playRes.durationMs,
-            formatNote: `AVE Neural (${aveRes.modelId}) · ${aveRes.metrics?.synthesisMs ?? '?'}ms synth · ${playRes.formatNote}`,
+            formatNote: `AVE Neural (${usedLabel}) · ${aveRes.metrics?.synthesisMs ?? '?'}ms synth · ${playRes.formatNote}`,
           };
           this.emitDiagnostics({
             activeProvider: 'ave-neural',
@@ -831,7 +907,12 @@ class VoiceServiceImpl {
             fallbackReason: aveRes.limitationWarning || null,
           });
           AVEDiagnostics.update({
-            activeVoiceEngine: 'ave-piper-wasm',
+            activeVoiceEngine:
+              aveRes.routingPlan.segments.some((s) => s.providerKind === 'nano-swahili')
+                ? 'ave-nano-swahili-wasm'
+                : 'ave-piper-wasm',
+            activeLanguageProvider: aveRes.routingPlan.activeLanguageProvider,
+            activeVoiceLabel: usedLabel,
             audioPlaybackStatus: 'playing',
             fallbackReason: null,
           });
@@ -887,6 +968,8 @@ class VoiceServiceImpl {
         if (cachedResult) finishOnce(cachedResult);
       });
       if (playRes.ok) {
+        AVEDiagnostics.incrementCacheHit();
+        AVEDiagnostics.recordSuccessfulPlayback(`${profile.displayName} (legacy cache)`);
         cachedResult = {
           played: true,
           source: 'cache',
@@ -1372,6 +1455,48 @@ class VoiceServiceImpl {
         },
       });
     });
+  }
+
+  /**
+   * Phase 3 audition helper for Kenyan Kiswahili, Nairobi Sheng, and mixed code-switching.
+   */
+  async runAveLanguageSampleTest(
+    kind: 'sw_ke' | 'sheng' | 'mixed_sw' | 'mixed_sheng',
+    speakerId: AVEMainCharacterId = 'juma',
+    allowCloud = false
+  ): Promise<VoicePlaybackResult> {
+    this.unlock();
+    const binding = getAVECharacterBinding(speakerId);
+    const lines: Record<typeof kind, { text: string; lang: 'sw' | 'sheng' | 'auto' }> = {
+      sw_ke: {
+        text: 'Habari ya asubuhi! Tukutane Central Grand Station saa nne na nusu, nauli ni shilingi 150 kupitia M-Pesa.',
+        lang: 'sw',
+      },
+      sheng: {
+        text: 'Sasa bro, rada gani huko mtaa? Tutachukua nganya hadi Westlands na mbogi.',
+        lang: 'sheng',
+      },
+      mixed_sw: {
+        text: 'Karibu Mji Mkuu, I have reviewed the Kilimani lease and we should meet tomorrow morning.',
+        lang: 'auto',
+      },
+      mixed_sheng: {
+        text: 'Niaje buda, grab a matatu from Muthurwa before traffic locks up the CBD.',
+        lang: 'auto',
+      },
+    };
+    const chosen = lines[kind];
+    return this.speak(
+      speakerId,
+      chosen.text,
+      allowCloud,
+      {
+        name: binding?.displayName || speakerId,
+        language: chosen.lang,
+        speechStyle: 'Natural Kenyan character speech sample',
+      },
+      { mode: allowCloud ? 'auto' : 'local-only' }
+    );
   }
 }
 

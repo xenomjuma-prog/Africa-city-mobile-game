@@ -829,6 +829,49 @@ async function startServer() {
     }
   });
 
+  // Strict allowlist for drmhse/nano-edge-tts-swahili-3M (CC-BY-SA-4.0) ONNX & frontend assets
+  const HF_NANO_SW_BASE = 'https://huggingface.co/drmhse/nano-edge-tts-swahili-3M/resolve/main';
+  const AVE_SWAHILI_ASSET_URLS: Record<string, string> = {
+    'config.json': `${HF_NANO_SW_BASE}/config.json`,
+    'voices.safetensors': `${HF_NANO_SW_BASE}/voices.safetensors`,
+    'text_encoder.onnx': `${HF_NANO_SW_BASE}/onnx/text_encoder.onnx`,
+    'text_encoder.onnx.data': `${HF_NANO_SW_BASE}/onnx/text_encoder.onnx.data`,
+    'text_frames.onnx': `${HF_NANO_SW_BASE}/onnx/text_frames.onnx`,
+    'text_frames.onnx.data': `${HF_NANO_SW_BASE}/onnx/text_frames.onnx.data`,
+    'decoder.onnx': `${HF_NANO_SW_BASE}/onnx/decoder.onnx`,
+    'decoder.onnx.data': `${HF_NANO_SW_BASE}/onnx/decoder.onnx.data`,
+    'lexicon-gb.tsv.gz': `${HF_NANO_SW_BASE}/frontend/lexicon-gb.tsv.gz`,
+  };
+
+  app.get('/api/ave/swahili/:assetKey', async (req, res) => {
+    const targetUrl = AVE_SWAHILI_ASSET_URLS[req.params.assetKey];
+    if (!targetUrl) {
+      return res.status(404).json({ error: 'Unknown Swahili voice asset requested.' });
+    }
+    try {
+      const upstreamHeaders: Record<string, string> = {};
+      if (typeof req.headers.range === 'string' && req.headers.range) {
+        upstreamHeaders.Range = req.headers.range;
+      }
+      const upstream = await fetch(targetUrl, { headers: upstreamHeaders });
+      res.status(upstream.status);
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const val = upstream.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      if (!upstream.body) {
+        const ab = await upstream.arrayBuffer();
+        return res.send(Buffer.from(ab));
+      }
+      const { Readable } = await import('stream');
+      return Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
+    } catch (err) {
+      return res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to stream Swahili voice asset.',
+      });
+    }
+  });
+
   // Return clean 404 JSON for unknown /api/* endpoints instead of falling through to index.html
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

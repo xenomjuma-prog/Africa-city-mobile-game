@@ -18,6 +18,12 @@ import {
   getAVEModelSpec,
   listAVECharacterBindings,
 } from '../../ave/AVEVoiceRegistry';
+import {
+  NANO_SW_TOTAL_BYTES,
+  NanoSwahiliModelManager,
+  type NanoSwDownloadProgress,
+  type NanoSwStatusSummary,
+} from '../../ave/swahili/NanoSwahiliModelManager';
 import type {
   AVEDiagnosticsSnapshot,
   AVEMainCharacterId,
@@ -55,7 +61,9 @@ function formatProviderLabel(provider: VoiceDiagnosticsSnapshot['activeProvider'
 function formatAveEngineLabel(engine: AVEDiagnosticsSnapshot['activeVoiceEngine']): string {
   switch (engine) {
     case 'ave-piper-wasm':
-      return 'AVE Piper WASM (Neural)';
+      return 'AVE Piper WASM (English)';
+    case 'ave-nano-swahili-wasm':
+      return 'AVE Nano Swahili WASM (Baraka/Zawadi)';
     case 'cached-audio':
       return 'IndexedDB Cached WAV';
     case 'browser-tts':
@@ -82,6 +90,11 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<VoicePlaybackResult | null>(null);
   const [activeProgress, setActiveProgress] = useState<AVEModelDownloadProgress | null>(null);
+  const [swStatusSummary, setSwStatusSummary] = useState<NanoSwStatusSummary>(() =>
+    NanoSwahiliModelManager.getStatus()
+  );
+  const [swProgress, setSwProgress] = useState<NanoSwDownloadProgress | null>(null);
+  const [swAuditionSpeaker, setSwAuditionSpeaker] = useState<AVEMainCharacterId>('juma');
   const [compareStatus, setCompareStatus] = useState<string | null>(null);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
 
@@ -89,9 +102,11 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
     void VoiceService.refreshCacheCount();
     const unsubVoice = VoiceService.subscribeDiagnostics(setDiag);
     const unsubAve = AVECore.subscribeDiagnostics(setAveDiag);
+    const unsubSw = NanoSwahiliModelManager.subscribe(setSwStatusSummary);
     return () => {
       unsubVoice();
       unsubAve();
+      unsubSw();
     };
   }, []);
 
@@ -177,6 +192,40 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
     await VoiceService.refreshCacheCount();
   };
 
+  const handleDownloadNanoSwahili = async () => {
+    setDownloadErr(null);
+    try {
+      await NanoSwahiliModelManager.download((p) => {
+        setSwProgress(p);
+      });
+      setSwProgress(null);
+    } catch (err) {
+      setSwProgress(null);
+      const isAbort = (err as Error)?.name === 'AbortError';
+      if (!isAbort) {
+        setDownloadErr(err instanceof Error ? err.message : 'Swahili pack download interrupted.');
+      }
+    }
+  };
+
+  const handleDeleteNanoSwahili = async () => {
+    setDownloadErr(null);
+    await AVECore.unloadSwahiliModel();
+    await NanoSwahiliModelManager.deleteModel();
+  };
+
+  const handleLanguageSample = async (kind: 'sw_ke' | 'sheng' | 'mixed_sw' | 'mixed_sheng') => {
+    setTesting(true);
+    setTestResult(null);
+    setCompareStatus(null);
+    try {
+      const res = await VoiceService.runAveLanguageSampleTest(kind, swAuditionSpeaker, allowCloud);
+      setTestResult(res);
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const characterBindings = listAVECharacterBindings();
   const swModel = getAVEModelSpec('sw_CD-lanfrica-medium');
   const swStatus = aveDiag.modelDownloadStatus['sw_CD-lanfrica-medium'];
@@ -253,7 +302,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-sky-300">
             <Cpu className="h-3.5 w-3.5" />
-            <span>AVE · Africa Voice Engine (Phase 2 · 7 Main Voices)</span>
+            <span>AVE · Africa Voice Engine (Phase 3 · EN + Kenyan SW/Sheng)</span>
           </div>
           <span className="text-[10px] text-white/65 font-mono-num">
             {installedBytesMb} MB used · {availMb}
@@ -317,6 +366,44 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
               {aveDiag.peakMemoryMb !== null ? `${aveDiag.peakMemoryMb} MB` : 'Unreported'}
               {aveDiag.lowMemoryMode ? ' (LowRAM)' : ''}
             </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Lang Provider</span>
+            <span className="text-right text-sky-200 truncate">
+              {aveDiag.activeLanguageProvider}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Cache Hits</span>
+            <span className="text-right text-emerald-300">{aveDiag.cacheHits}</span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Kenyan SW</span>
+            <span className={`text-right ${aveDiag.kenyanSwahiliAvailable ? 'text-emerald-300' : 'text-amber-300'}`}>
+              {aveDiag.kenyanSwahiliAvailable ? 'Installed' : 'Not Downloaded'}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Active Voice</span>
+            <span className="text-right text-white truncate">
+              {aveDiag.activeVoiceLabel || '—'}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded bg-white/5 px-2 py-1 text-[9.5px] text-white/75 space-y-0.5 leading-snug">
+          <div>
+            <span className="text-white/50">Sheng Routing: </span>
+            {aveDiag.shengRoutingStatus}
+          </div>
+          <div>
+            <span className="text-white/50">Last Played: </span>
+            {aveDiag.lastSuccessfulPlaybackSummary
+              ? `${aveDiag.lastSuccessfulPlaybackSummary} (${aveDiag.lastSuccessfulPlaybackAt ? new Date(aveDiag.lastSuccessfulPlaybackAt).toLocaleTimeString() : ''})`
+              : 'None yet in this session'}
+          </div>
+          <div className="text-amber-200/75">
+            Verification Scope: Automated Node/WASM tests verified; physical Tecno Spark 20 Pro+ playback check pending on device.
           </div>
         </div>
 
@@ -479,6 +566,127 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
               </div>
             );
           })}
+
+          {/* Phase 3: Dedicated Kenyan Kiswahili Provider (drmhse/nano-edge-tts-swahili-3M) */}
+          <div className="rounded border border-emerald-400/30 bg-emerald-950/20 px-2 py-2 text-[10px] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-emerald-200 truncate">
+                  Kenyan Kiswahili · nano-edge-tts-swahili-3M (Baraka & Zawadi)
+                </div>
+                <div className="text-[9.5px] text-white/60 truncate">
+                  {(NANO_SW_TOTAL_BYTES / (1024 * 1024)).toFixed(1)} MB · 24 kHz mono · CC-BY-SA-4.0
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {swStatusSummary.status === 'installed' ? (
+                  <>
+                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
+                      <ShieldCheck className="h-3 w-3" />
+                      {aveDiag.swahiliLoaded ? 'Loaded' : 'Ready'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteNanoSwahili()}
+                      title="Delete Kenyan Swahili voice pack"
+                      className="rounded bg-white/10 hover:bg-red-500/30 p-1 text-white/75 hover:text-white cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </>
+                ) : swStatusSummary.status === 'downloading' || swStatusSummary.status === 'verifying' ? (
+                  <button
+                    type="button"
+                    onClick={() => NanoSwahiliModelManager.cancelDownload()}
+                    className="inline-flex items-center gap-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 px-1.5 py-0.5 text-[9.5px] text-amber-200 cursor-pointer"
+                  >
+                    <XCircle className="h-3 w-3" />
+                    Pause ({swStatusSummary.progressPercent}%)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadNanoSwahili()}
+                    className="inline-flex items-center gap-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-200 cursor-pointer"
+                  >
+                    {swStatusSummary.status === 'interrupted' ? (
+                      <RotateCcw className="h-3 w-3" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    {swStatusSummary.status === 'interrupted'
+                      ? `Resume (${swStatusSummary.progressPercent}%)`
+                      : 'Download'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {swProgress && (
+              <div className="rounded bg-black/35 px-2 py-1 text-[9.5px] text-emerald-100 space-y-1">
+                <div className="flex justify-between">
+                  <span className="truncate">{swProgress.message}</span>
+                  <span className="font-mono-num shrink-0">{swProgress.percent}%</span>
+                </div>
+                <div className="h-1 w-full rounded bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all"
+                    style={{ width: `${swProgress.percent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="text-[9.5px] text-emerald-100/80 leading-tight">
+              Male chars → Baraka · Female chars → Zawadi. Safe speed (0.75–1.35×) & punctuation pauses only — no emotion/style control.
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+              <select
+                value={swAuditionSpeaker}
+                onChange={(e) => setSwAuditionSpeaker(e.target.value as AVEMainCharacterId)}
+                className="rounded bg-black/50 border border-white/15 px-1.5 py-0.5 text-[9.5px] text-white"
+              >
+                {characterBindings.map((cb) => (
+                  <option key={cb.characterId} value={cb.characterId}>
+                    {cb.displayName} ({cb.gender === 'female' ? 'Zawadi' : 'Baraka'})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void handleLanguageSample('sw_ke')}
+                className="rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 px-1.5 py-0.5 text-[9.5px] text-emerald-100 cursor-pointer disabled:opacity-50"
+              >
+                Test Swahili
+              </button>
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void handleLanguageSample('sheng')}
+                className="rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 px-1.5 py-0.5 text-[9.5px] text-emerald-100 cursor-pointer disabled:opacity-50"
+              >
+                Test Sheng
+              </button>
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void handleLanguageSample('mixed_sw')}
+                className="rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/35 px-1.5 py-0.5 text-[9.5px] text-sky-100 cursor-pointer disabled:opacity-50"
+              >
+                Mixed EN/SW
+              </button>
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void handleLanguageSample('mixed_sheng')}
+                className="rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/35 px-1.5 py-0.5 text-[9.5px] text-sky-100 cursor-pointer disabled:opacity-50"
+              >
+                Mixed EN/Sheng
+              </button>
+            </div>
+          </div>
 
           {/* Optional Experimental Swahili Evaluation Model */}
           <div className="rounded border border-amber-400/25 bg-amber-950/15 px-2 py-1.5 text-[10px] space-y-1">
