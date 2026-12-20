@@ -24,6 +24,10 @@ import {
   type NanoSwDownloadProgress,
   type NanoSwStatusSummary,
 } from '../../ave/swahili/NanoSwahiliModelManager';
+import {
+  AVE_EMOTION_CATEGORIES,
+  type AVEEmotionCategory,
+} from '../../ave/expression/AVEExpressionTypes';
 import type {
   AVEDiagnosticsSnapshot,
   AVEMainCharacterId,
@@ -95,6 +99,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
   );
   const [swProgress, setSwProgress] = useState<NanoSwDownloadProgress | null>(null);
   const [swAuditionSpeaker, setSwAuditionSpeaker] = useState<AVEMainCharacterId>('juma');
+  const [emoAudition, setEmoAudition] = useState<AVEEmotionCategory>('reassuring');
   const [compareStatus, setCompareStatus] = useState<string | null>(null);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
 
@@ -226,6 +231,22 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
     }
   };
 
+  const handleEmotionSample = async () => {
+    setTesting(true);
+    setTestResult(null);
+    setCompareStatus(null);
+    try {
+      const res = await VoiceService.runAveEmotionSampleTest(
+        swAuditionSpeaker,
+        emoAudition,
+        allowCloud
+      );
+      setTestResult(res);
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const characterBindings = listAVECharacterBindings();
   const swModel = getAVEModelSpec('sw_CD-lanfrica-medium');
   const swStatus = aveDiag.modelDownloadStatus['sw_CD-lanfrica-medium'];
@@ -302,7 +323,7 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-sky-300">
             <Cpu className="h-3.5 w-3.5" />
-            <span>AVE · Africa Voice Engine (Phase 3 · EN + Kenyan SW/Sheng)</span>
+            <span>AVE · Africa Voice Engine (Phase 4 · Expression & Timing)</span>
           </div>
           <span className="text-[10px] text-white/65 font-mono-num">
             {installedBytesMb} MB used · {availMb}
@@ -389,9 +410,38 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
               {aveDiag.activeVoiceLabel || '—'}
             </span>
           </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Delivery Profile</span>
+            <span className="text-right text-sky-100 truncate">
+              {aveDiag.selectedDeliveryProfile || '—'}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Emotion</span>
+            <span className="text-right text-amber-200 uppercase truncate">
+              {aveDiag.detectedEmotion || '—'}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Speed / Pause</span>
+            <span className="text-right text-white truncate">
+              {aveDiag.appliedSpeedScale !== null ? `${aveDiag.appliedSpeedScale.toFixed(2)}×` : '—'}
+              {aveDiag.appliedSentencePauseMs !== null ? ` · ${aveDiag.appliedSentencePauseMs}ms` : ''}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-white/50">Turn Gap</span>
+            <span className="text-right text-white truncate">
+              {aveDiag.appliedTurnGapMs !== null ? `${aveDiag.appliedTurnGapMs}ms` : '—'}
+            </span>
+          </div>
         </div>
 
         <div className="rounded bg-white/5 px-2 py-1 text-[9.5px] text-white/75 space-y-0.5 leading-snug">
+          <div>
+            <span className="text-white/50">Emotion Reason: </span>
+            {aveDiag.emotionReason || 'Waiting for next spoken line'}
+          </div>
           <div>
             <span className="text-white/50">Sheng Routing: </span>
             {aveDiag.shengRoutingStatus}
@@ -401,6 +451,10 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
             {aveDiag.lastSuccessfulPlaybackSummary
               ? `${aveDiag.lastSuccessfulPlaybackSummary} (${aveDiag.lastSuccessfulPlaybackAt ? new Date(aveDiag.lastSuccessfulPlaybackAt).toLocaleTimeString() : ''})`
               : 'None yet in this session'}
+          </div>
+          <div className="text-sky-200/80">
+            {aveDiag.expressionLimitationNote ||
+              'Delivery uses safe speed, punctuation-aware pauses, and turn-taking timing only — Piper and Nano Swahili models do not natively synthesize vocal emotion.'}
           </div>
           <div className="text-amber-200/75">
             Verification Scope: Automated Node/WASM tests verified; physical Tecno Spark 20 Pro+ playback check pending on device.
@@ -684,6 +738,29 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
                 className="rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/35 px-1.5 py-0.5 text-[9.5px] text-sky-100 cursor-pointer disabled:opacity-50"
               >
                 Mixed EN/Sheng
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5 border-t border-white/10">
+              <span className="text-[9px] uppercase tracking-wider text-white/55">Emotion Preview</span>
+              <select
+                value={emoAudition}
+                onChange={(e) => setEmoAudition(e.target.value as AVEEmotionCategory)}
+                className="rounded bg-black/50 border border-white/15 px-1.5 py-0.5 text-[9.5px] text-white"
+              >
+                {AVE_EMOTION_CATEGORIES.map((emo) => (
+                  <option key={emo} value={emo}>
+                    {emo}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void handleEmotionSample()}
+                className="rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 px-1.5 py-0.5 text-[9.5px] text-amber-100 cursor-pointer disabled:opacity-50"
+              >
+                Test Delivery
               </button>
             </div>
           </div>

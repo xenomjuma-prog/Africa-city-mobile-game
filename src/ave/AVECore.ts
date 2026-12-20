@@ -4,6 +4,10 @@ import { routeLanguageForAVE } from './AVELanguageRouter';
 import { AVEModelManager } from './AVEModelManager';
 import type { IAVEProvider } from './AVEProvider';
 import { getAVECharacterBinding } from './AVEVoiceRegistry';
+import {
+  planConversationalExpression,
+  resolvePauseAfterSegmentMs,
+} from './expression/AVEEmotionClassifier';
 import { NanoSwahiliProvider } from './providers/NanoSwahiliProvider';
 import { PiperWasmProvider } from './providers/PiperWasmProvider';
 import { NanoSwahiliModelManager } from './swahili/NanoSwahiliModelManager';
@@ -55,7 +59,8 @@ function resamplePcm16Mono(pcmBytes: Uint8Array, srcRate: number, dstRate: numbe
  * 90 ms pause between code-switched clauses.
  */
 export function mergePcm16MonoWavSegments(
-  segments: Array<{ wavBytes: Uint8Array; sampleRate: number }>
+  segments: Array<{ wavBytes: Uint8Array; sampleRate: number }>,
+  pauseAfterMsList?: number[]
 ): { wavBytes: Uint8Array; sampleRate: number; durationMs: number } {
   if (segments.length === 0) {
     const emptyHeader = buildClientWavHeader(0, 24000, 1, 16);
@@ -72,11 +77,15 @@ export function mergePcm16MonoWavSegments(
   const resampledPcm = segments.map((s) =>
     resamplePcm16Mono(s.wavBytes.subarray(44), s.sampleRate || 22050, targetRate)
   );
-  const pauseBytes = Math.round(targetRate * 0.09) * 2;
+  const pauseBytesFor = (idx: number): number => {
+    const rawMs = pauseAfterMsList && typeof pauseAfterMsList[idx] === 'number' ? pauseAfterMsList[idx] : 90;
+    const clampedMs = Math.max(40, Math.min(400, rawMs));
+    return Math.round((targetRate * clampedMs) / 1000) * 2;
+  };
   let totalPcmBytes = 0;
   for (let i = 0; i < resampledPcm.length; i++) {
     totalPcmBytes += resampledPcm[i].byteLength;
-    if (i < resampledPcm.length - 1) totalPcmBytes += pauseBytes;
+    if (i < resampledPcm.length - 1) totalPcmBytes += pauseBytesFor(i);
   }
 
   const header = buildClientWavHeader(totalPcmBytes, targetRate, 1, 16);
@@ -87,7 +96,7 @@ export function mergePcm16MonoWavSegments(
   for (let i = 0; i < resampledPcm.length; i++) {
     out.set(resampledPcm[i], offset);
     offset += resampledPcm[i].byteLength;
-    if (i < resampledPcm.length - 1) offset += pauseBytes;
+    if (i < resampledPcm.length - 1) offset += pauseBytesFor(i);
   }
 
   const durationMs = Math.round((totalPcmBytes / (targetRate * 2)) * 1000);
@@ -217,12 +226,25 @@ class AVECoreService {
       installedModelIds: installed,
       nanoSwahiliInstalled: nanoInstalled,
     });
+    const expressionPlan = planConversationalExpression({
+      speakerId: request.speakerId,
+      text: request.text,
+      language: request.language,
+      sceneContext: request.expressionContext,
+    });
 
     AVEDiagnostics.update({
       selectedCharacter: binding?.displayName || request.speakerId,
       selectedCharacterId: binding?.characterId || request.speakerId,
       selectedModel: plan.primaryModelId,
       selectedLanguage: plan.detectedLanguage,
+      selectedDeliveryProfile: expressionPlan.profileLabel,
+      detectedEmotion: expressionPlan.emotion,
+      emotionReason: expressionPlan.emotionReason,
+      appliedSpeedScale: expressionPlan.appliedSpeedScale,
+      appliedSentencePauseMs: expressionPlan.sentencePauseMs,
+      appliedTurnGapMs: expressionPlan.turnGapMs,
+      expressionLimitationNote: expressionPlan.honestCapabilityNote,
       activeLanguageProvider: plan.activeLanguageProvider,
       kenyanSwahiliAvailable: plan.kenyanSwahiliAvailable,
       shengRoutingStatus: plan.shengRoutingStatus,
@@ -241,6 +263,7 @@ class AVECoreService {
       return {
         ok: false,
         routingPlan: plan,
+        expressionPlan,
         limitationWarning: plan.limitationWarning,
         fallbackReason: reason,
       };
@@ -252,6 +275,7 @@ class AVECoreService {
       return {
         ok: false,
         routingPlan: plan,
+        expressionPlan,
         limitationWarning: plan.limitationWarning,
         fallbackReason: reason,
       };
@@ -270,6 +294,7 @@ class AVECoreService {
       return {
         ok: false,
         routingPlan: plan,
+        expressionPlan,
         limitationWarning: plan.limitationWarning,
         fallbackReason: firstReason,
       };
@@ -298,6 +323,7 @@ class AVECoreService {
     try {
       const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const renderedSegments: Array<{ wavBytes: Uint8Array; sampleRate: number }> = [];
+      const segmentPausesMs: number[] = [];
       let totalPhonemizeMs = 0;
       let totalModelLoadMs = 0;
       let totalSynthMs = 0;
@@ -314,9 +340,10 @@ class AVECoreService {
           const res = await this.swahiliProvider.synthesize({
             text: seg.normalizedText,
             voiceId: seg.nanoSwahiliVoice || (binding.gender === 'female' ? 'zawadi' : 'baraka'),
-            speed: binding.speedScale,
+            speed: expressionPlan.appliedSpeedScale,
           });
           renderedSegments.push({ wavBytes: res.wavBytes, sampleRate: res.sampleRate });
+          segmentPausesMs.push(resolvePauseAfterSegmentMs(seg.text, expressionPlan));
           totalPhonemizeMs += res.phonemizeMs;
           totalModelLoadMs += res.modelLoadMs;
           totalSynthMs += res.synthesisMs;
@@ -330,9 +357,10 @@ class AVECoreService {
           const res = await this.provider.synthesize({
             modelId: seg.targetModelId,
             text: seg.normalizedText,
-            speedScale: binding.speedScale,
+            speedScale: expressionPlan.appliedSpeedScale,
           });
           renderedSegments.push({ wavBytes: res.wavBytes, sampleRate: res.sampleRate });
+          segmentPausesMs.push(resolvePauseAfterSegmentMs(seg.text, expressionPlan));
           totalPhonemizeMs += res.phonemizeMs;
           totalModelLoadMs += res.modelLoadMs;
           totalSynthMs += res.synthesisMs;
@@ -342,7 +370,7 @@ class AVECoreService {
         }
       }
 
-      const merged = mergePcm16MonoWavSegments(renderedSegments);
+      const merged = mergePcm16MonoWavSegments(renderedSegments, segmentPausesMs);
       const totalLatencyMs = Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tStart
       );
@@ -354,6 +382,13 @@ class AVECoreService {
         activeVoiceLabel: primaryVoiceLabel,
         selectedModel: plan.primaryModelId,
         selectedLanguage: `${plan.detectedLanguage}${plan.codeSwitched ? ' (code-switched)' : ''}`,
+        selectedDeliveryProfile: expressionPlan.profileLabel,
+        detectedEmotion: expressionPlan.emotion,
+        emotionReason: expressionPlan.emotionReason,
+        appliedSpeedScale: expressionPlan.appliedSpeedScale,
+        appliedSentencePauseMs: expressionPlan.sentencePauseMs,
+        appliedTurnGapMs: expressionPlan.turnGapMs,
+        expressionLimitationNote: expressionPlan.honestCapabilityNote,
         synthesisLatencyMs: totalSynthMs,
         audioDurationMs: merged.durationMs,
         peakMemoryMb: peakMem ?? AVEDiagnostics.getSnapshot().peakMemoryMb,
@@ -378,6 +413,7 @@ class AVECoreService {
         providerKind: plan.activeLanguageProvider,
         voiceLabel: primaryVoiceLabel,
         routingPlan: plan,
+        expressionPlan,
         metrics: {
           phonemizeMs: totalPhonemizeMs,
           modelLoadMs: totalModelLoadMs,
@@ -401,6 +437,7 @@ class AVECoreService {
       return {
         ok: false,
         routingPlan: plan,
+        expressionPlan,
         limitationWarning: plan.limitationWarning,
         fallbackReason: reason,
       };

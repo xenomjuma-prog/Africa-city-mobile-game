@@ -20,6 +20,11 @@ import {
 } from '../ave/AVEVoiceRegistry';
 import { routeLanguageForAVE } from '../ave/AVELanguageRouter';
 import { AVEModelManager } from '../ave/AVEModelManager';
+import { planConversationalExpression } from '../ave/expression/AVEEmotionClassifier';
+import type {
+  AVEEmotionCategory,
+  AVEExpressionSceneContext,
+} from '../ave/expression/AVEExpressionTypes';
 import { NanoSwahiliModelManager } from '../ave/swahili/NanoSwahiliModelManager';
 import type {
   AVELanguageProviderKind,
@@ -54,9 +59,11 @@ export function buildAveLanguageCacheKey(
   voiceOrModel: string,
   lang: AVELanguageTag,
   speedScale: number,
-  text: string
+  text: string,
+  emotion: AVEEmotionCategory = 'neutral'
 ): string {
-  return `ave:${characterId}:${providerKind}:${voiceOrModel}:${lang}:${speedScale.toFixed(2)}:${text.trim()}`;
+  const emoSuffix = emotion === 'neutral' ? '' : `:${emotion}`;
+  return `ave:${characterId}:${providerKind}:${voiceOrModel}:${lang}${emoSuffix}:${speedScale.toFixed(2)}:${text.trim()}`;
 }
 
 type DiagnosticsListener = (snapshot: VoiceDiagnosticsSnapshot) => void;
@@ -86,6 +93,8 @@ class VoiceServiceImpl {
   private lastQuotaError: string | null = null;
   private gestureListenersBound = false;
   private lastSpeakRequest: VoiceSpeakRequest | null = null;
+  private lastCompletedSpeakerId: string | null = null;
+  private turnGapTimer: number | null = null;
   private queue: VoiceSpeakRequest[] = [];
   private processingQueue = false;
   private cachedCount = 0;
@@ -318,6 +327,10 @@ class VoiceServiceImpl {
 
   stop(): void {
     this.requestSeq += 1;
+    if (this.turnGapTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.turnGapTimer);
+      this.turnGapTimer = null;
+    }
     this.queue = [];
     this.processingQueue = false;
     this.releaseActiveAudioResources();
@@ -628,8 +641,35 @@ class VoiceServiceImpl {
       while (this.queue.length > 0) {
         const next = this.queue.shift()!;
         this.emitDiagnostics();
+
+        // Phase 4: natural conversational turn-taking pause between consecutive speakers
+        if (this.lastCompletedSpeakerId && typeof window !== 'undefined') {
+          const seqAtWait = this.requestSeq;
+          const expr = planConversationalExpression({
+            speakerId: next.speakerId,
+            text: next.text,
+            language: next.meta?.language && next.meta.language !== 'auto' ? next.meta.language : 'auto',
+            sceneContext: {
+              ...(next.meta?.expression || {}),
+              previousSpeakerId: next.meta?.expression?.previousSpeakerId ?? this.lastCompletedSpeakerId,
+              isTurnTransition: true,
+            },
+          });
+          const gapMs = Math.max(40, Math.min(320, expr.turnGapMs));
+          await new Promise<void>((resolve) => {
+            this.turnGapTimer = window.setTimeout(() => {
+              this.turnGapTimer = null;
+              resolve();
+            }, gapMs);
+          });
+          if (seqAtWait !== this.requestSeq) break;
+        }
+
         await new Promise<void>((resolve) => {
-          void this.executeSpeakRequest(next, () => resolve());
+          void this.executeSpeakRequest(next, () => {
+            this.lastCompletedSpeakerId = next.speakerId;
+            resolve();
+          });
         });
       }
     } finally {
@@ -761,6 +801,18 @@ class VoiceServiceImpl {
         nanoSwahiliInstalled: nanoInstalled,
       });
 
+      const mergedExpressionCtx: AVEExpressionSceneContext = {
+        ...(request.meta?.expression || {}),
+        previousSpeakerId:
+          request.meta?.expression?.previousSpeakerId ?? this.lastCompletedSpeakerId,
+      };
+      const previewExpr = planConversationalExpression({
+        speakerId: aveBinding.characterId,
+        text: clean,
+        language: requestedLang,
+        sceneContext: mergedExpressionCtx,
+      });
+
       const aveEnCacheKey = buildAveAudioCacheKey(
         aveBinding.characterId,
         aveBinding.modelId,
@@ -769,20 +821,25 @@ class VoiceServiceImpl {
       );
       const isPureEnglishPlan =
         previewPlan.detectedLanguage === 'en' && !previewPlan.codeSwitched;
+      const isNeutralBaseline =
+        previewExpr.emotion === 'neutral' &&
+        previewExpr.appliedSpeedScale === aveBinding.speedScale;
       const previewVoiceKey =
         previewPlan.segments[0]?.nanoSwahiliVoice ||
         previewPlan.primaryModelId ||
         aveBinding.modelId;
-      const aveCacheKey = isPureEnglishPlan
-        ? aveEnCacheKey
-        : buildAveLanguageCacheKey(
-            aveBinding.characterId,
-            previewPlan.activeLanguageProvider,
-            previewVoiceKey,
-            previewPlan.detectedLanguage,
-            aveBinding.speedScale,
-            clean
-          );
+      const aveCacheKey =
+        isPureEnglishPlan && isNeutralBaseline
+          ? aveEnCacheKey
+          : buildAveLanguageCacheKey(
+              aveBinding.characterId,
+              previewPlan.activeLanguageProvider,
+              previewVoiceKey,
+              previewPlan.detectedLanguage,
+              previewExpr.appliedSpeedScale,
+              clean,
+              previewExpr.emotion
+            );
 
       const cachedAve = await SaveService.getCachedTtsAudio(aveCacheKey);
       if (seq !== this.requestSeq) {
@@ -805,14 +862,14 @@ class VoiceServiceImpl {
           AVEDiagnostics.incrementCacheHit();
           const voiceLabel = previewPlan.segments[0]?.voiceLabel || aveBinding.modelId;
           AVEDiagnostics.recordSuccessfulPlayback(
-            `${aveBinding.displayName} · ${previewPlan.detectedLanguage} (cached · ${voiceLabel})`
+            `${aveBinding.displayName} · ${previewPlan.detectedLanguage} · ${previewExpr.emotion} (cached)`
           );
           cachedAveResult = {
             played: true,
             source: 'ave-neural',
             legacySource: 'cache',
             durationMs: playRes.durationMs,
-            formatNote: `AVE Neural Cache (${aveBinding.characterId} · ${voiceLabel} · ${previewPlan.detectedLanguage}) · ${playRes.formatNote}`,
+            formatNote: `AVE Neural Cache (${aveBinding.characterId} · ${voiceLabel} · ${previewExpr.emotion}) · ${playRes.formatNote}`,
           };
           this.emitDiagnostics({
             activeProvider: 'ave-neural',
@@ -827,6 +884,13 @@ class VoiceServiceImpl {
             selectedCharacterId: aveBinding.characterId,
             selectedModel: previewPlan.primaryModelId || aveBinding.modelId,
             selectedLanguage: `${previewPlan.detectedLanguage} (cached)`,
+            selectedDeliveryProfile: previewExpr.profileLabel,
+            detectedEmotion: previewExpr.emotion,
+            emotionReason: previewExpr.emotionReason,
+            appliedSpeedScale: previewExpr.appliedSpeedScale,
+            appliedSentencePauseMs: previewExpr.sentencePauseMs,
+            appliedTurnGapMs: previewExpr.turnGapMs,
+            expressionLimitationNote: previewExpr.honestCapabilityNote,
             audioDurationMs: playRes.durationMs,
             audioPlaybackStatus: 'playing',
             fallbackReason: null,
@@ -846,6 +910,7 @@ class VoiceServiceImpl {
         speakerId: aveBinding.characterId,
         text: clean,
         language: requestedLang,
+        expressionContext: mergedExpressionCtx,
       });
       if (seq !== this.requestSeq) {
         queueDone?.();
@@ -853,9 +918,13 @@ class VoiceServiceImpl {
       }
 
       if (aveRes.ok && aveRes.wavBase64) {
-        const isEnSingle =
-          !aveRes.routingPlan.codeSwitched && aveRes.routingPlan.detectedLanguage === 'en';
-        const targetKey = isEnSingle
+        const resExpr = aveRes.expressionPlan || previewExpr;
+        const isEnNeutralSingle =
+          !aveRes.routingPlan.codeSwitched &&
+          aveRes.routingPlan.detectedLanguage === 'en' &&
+          resExpr.emotion === 'neutral' &&
+          resExpr.appliedSpeedScale === aveBinding.speedScale;
+        const targetKey = isEnNeutralSingle
           ? buildAveAudioCacheKey(
               aveBinding.characterId,
               aveRes.modelId || aveBinding.modelId,
@@ -869,8 +938,9 @@ class VoiceServiceImpl {
                 aveRes.modelId ||
                 aveBinding.modelId,
               aveRes.routingPlan.detectedLanguage,
-              aveBinding.speedScale,
-              clean
+              resExpr.appliedSpeedScale,
+              clean,
+              resExpr.emotion
             );
         void SaveService.cacheTtsAudio(targetKey, aveRes.wavBase64).then(() => {
           void this.refreshCacheCount();
@@ -892,7 +962,7 @@ class VoiceServiceImpl {
         if (playRes.ok) {
           const usedLabel = aveRes.voiceLabel || aveRes.modelId || aveBinding.modelId;
           AVEDiagnostics.recordSuccessfulPlayback(
-            `${aveBinding.displayName} · ${aveRes.routingPlan.detectedLanguage} (${usedLabel})`
+            `${aveBinding.displayName} · ${aveRes.routingPlan.detectedLanguage} · ${resExpr.emotion} (${usedLabel})`
           );
           neuralResult = {
             played: true,
@@ -1494,6 +1564,47 @@ class VoiceServiceImpl {
         name: binding?.displayName || speakerId,
         language: chosen.lang,
         speechStyle: 'Natural Kenyan character speech sample',
+        expression: { sceneType: 'free_roam' },
+      },
+      { mode: allowCloud ? 'auto' : 'local-only' }
+    );
+  }
+
+  /**
+   * Phase 4 audition helper to preview any of the 10 emotion delivery categories
+   * on any of the 7 main Mji Mkuu Chronicles characters (safe speed/pause adjustments only).
+   */
+  async runAveEmotionSampleTest(
+    characterId: AVEMainCharacterId,
+    emotion: AVEEmotionCategory,
+    allowCloud = false
+  ): Promise<VoicePlaybackResult> {
+    this.unlock();
+    const binding = getAVECharacterBinding(characterId);
+    const lines: Record<AVEEmotionCategory, string> = {
+      neutral: 'We can review the route schedule inside Central Station Café before noon.',
+      happy: 'Karibu sana! It is genuinely good to see you smiling back in Mji Mkuu.',
+      excited: 'Twende! The Westlands corridor just opened early and the whole crew is ready!',
+      curious: 'Wait a second — how did those old cooperative records end up in Westgate?',
+      concerned: 'Be careful tonight. The pressure on Duka Row has grown sharper this week.',
+      sad: 'Pole sana. It has been years since your father walked these streets, and people still miss him.',
+      frustrated: 'Enough delays! We cannot keep pretending those signed papers are lost forever.',
+      serious: 'Listen closely. Every lease, signature, and audit line must hold up in court.',
+      reassuring: 'Take your time, my friend. Everything will settle — we are standing together here.',
+      surprised: 'Hold on, seriously?! Nobody expected Victor Mbele to appear at Station Café!',
+    };
+    return this.speak(
+      characterId,
+      lines[emotion],
+      allowCloud,
+      {
+        name: binding?.displayName || characterId,
+        language: 'auto',
+        speechStyle: `Phase 4 delivery preview (${emotion})`,
+        expression: {
+          sceneType: 'indoor',
+          emotionHint: emotion,
+        },
       },
       { mode: allowCloud ? 'auto' : 'local-only' }
     );

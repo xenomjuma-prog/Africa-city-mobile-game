@@ -1731,6 +1731,10 @@ export class GameEngine {
       {
         name: shot.speaker || undefined,
         language: this.settings.language,
+        expression: {
+          sceneType: 'cutscene',
+          isTurnTransition: true,
+        },
       },
       {
         mode: allowNetwork ? 'auto' : 'local-only',
@@ -2334,6 +2338,7 @@ export class GameEngine {
     }
     const allowNetwork =
       !this.settings.offlineDialogueOnly && this.settings.afiProviderMode !== 'local-only';
+    const prevBeat = sceneRef.beatIndex > 0 ? sceneRef.beats[sceneRef.beatIndex - 1] : null;
     void VoiceService.speak(
       beat.speakerId,
       beat.text,
@@ -2341,6 +2346,12 @@ export class GameEngine {
       {
         name: beat.speakerName,
         language: this.settings.language,
+        expression: {
+          sceneType: 'indoor',
+          speakerExpression: beat.expression,
+          previousSpeakerId: prevBeat?.speakerId ?? null,
+          isTurnTransition: Boolean(prevBeat && prevBeat.speakerId !== beat.speakerId),
+        },
       },
       {
         mode: allowNetwork ? 'auto' : 'local-only',

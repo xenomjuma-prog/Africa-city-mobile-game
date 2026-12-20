@@ -1,4 +1,9 @@
 import type { AFILanguage } from '../../afi/types/AFITypes';
+import type {
+  AVEEmotionCategory,
+  AVEExpressionPlan,
+  AVEExpressionSceneContext,
+} from '../expression/AVEExpressionTypes';
 
 export type AVEMainCharacterId =
   | 'juma'
@@ -207,6 +212,7 @@ export interface AVESynthesisRequest {
   speakerId: string;
   text: string;
   language?: AVELanguageCode;
+  expressionContext?: AVEExpressionSceneContext;
 }
 
 export interface AVESynthesisResult {
@@ -220,6 +226,7 @@ export interface AVESynthesisResult {
   providerKind?: AVELanguageProviderKind;
   voiceLabel?: string;
   routingPlan: AVELanguageRoutingPlan;
+  expressionPlan?: AVEExpressionPlan;
   metrics?: AVESynthesisMetrics;
   limitationWarning: string | null;
   fallbackReason: string | null;
@@ -234,6 +241,13 @@ export interface AVEDiagnosticsSnapshot {
   selectedCharacterId: string | null;
   selectedModel: AVEVoiceModelId | null;
   selectedLanguage: string | null;
+  selectedDeliveryProfile: string | null;
+  detectedEmotion: AVEEmotionCategory | null;
+  emotionReason: string | null;
+  appliedSpeedScale: number | null;
+  appliedSentencePauseMs: number | null;
+  appliedTurnGapMs: number | null;
+  expressionLimitationNote: string | null;
   kenyanSwahiliAvailable: boolean;
   shengRoutingStatus: string;
   swahiliModelStatus: AVEDownloadStatus;

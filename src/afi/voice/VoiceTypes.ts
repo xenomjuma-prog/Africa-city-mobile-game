@@ -1,4 +1,5 @@
 import type { AFILanguage } from '../types/AFITypes';
+import type { AVEExpressionSceneContext } from '../../ave/expression/AVEExpressionTypes';
 
 export type VoiceProviderKind =
   | 'ave-neural'
@@ -45,6 +46,8 @@ export interface VoiceSpeakMeta {
   speechStyle?: string;
   language?: AFILanguage | 'auto';
   gender?: 'male' | 'female' | 'neutral';
+  /** Optional Phase 4 expression & conversational timing context */
+  expression?: AVEExpressionSceneContext;
 }
 
 export interface VoiceSpeakRequest {

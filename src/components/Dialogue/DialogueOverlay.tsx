@@ -164,6 +164,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
       if (cancelled) return;
 
       let greetingText = npc.greeting;
+      let greetingEmotionHint: string | null = null;
       if (afiActive) {
         try {
           AFICore.setConfig({
@@ -193,6 +194,7 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
           conversationIdRef.current = startRes.conversationId;
           if (startRes.greetingResponse) {
             greetingText = startRes.greetingResponse.responseText;
+            greetingEmotionHint = startRes.greetingResponse.emotion || null;
             setAfiToneBadge(`${startRes.greetingResponse.emotion} · AFI`);
           }
         } catch {
@@ -234,7 +236,15 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
             npc.id,
             greetingText,
             canUseGemini,
-            { ...npc.meta, language: settings.language },
+            {
+              ...npc.meta,
+              language: settings.language,
+              expression: {
+                sceneType: 'outdoor',
+                emotionHint: greetingEmotionHint,
+                relationshipScore: story.relationships[npc.id as keyof typeof story.relationships] ?? 0,
+              },
+            },
             { mode: effectiveProviderMode === 'local-only' ? 'local-only' : 'auto' }
           ).then((r) => {
             if (cancelled || voiceMutedRef.current) return;
@@ -303,7 +313,16 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
         npc.id,
         replyText,
         allowNetworkVoice,
-        { ...npc.meta, language: settings.language },
+        {
+          ...npc.meta,
+          language: settings.language,
+          expression: {
+            sceneType: 'outdoor',
+            emotionHint: afiToneBadge?.split('·')[0]?.trim() || null,
+            previousSpeakerId: 'juma',
+            relationshipScore: relScore,
+          },
+        },
         { mode: effectiveProviderMode === 'local-only' ? 'local-only' : 'auto' }
       );
       if (!mountedRef.current || voiceMutedRef.current) return;
@@ -458,7 +477,15 @@ export const DialogueOverlay: React.FC<DialogueOverlayProps> = ({
       npc.id,
       latestNpcMsg.text,
       canUseGemini,
-      { ...npc.meta, language: settings.language },
+      {
+        ...npc.meta,
+        language: settings.language,
+        expression: {
+          sceneType: 'outdoor',
+          emotionHint: afiToneBadge?.split('·')[0]?.trim() || null,
+          relationshipScore: relScore,
+        },
+      },
       { mode: effectiveProviderMode === 'local-only' ? 'local-only' : 'auto' }
     ).then((r) => {
       if (!mountedRef.current || voiceMutedRef.current) return;
