@@ -31,6 +31,8 @@ import {
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { GeminiService } from './services/GeminiService';
 import { SaveService } from './services/SaveService';
+import { ACTIVE_ENTRY_MISSION_ID } from './game/story/StoryCatalog';
+import { detectLegacyCampaignId } from './game/story/LEGACY_ARCHIVED_CAMPAIGNS';
 
 function formatSavedTime(ts: number | null): string | null {
   if (!ts) return null;
@@ -281,10 +283,12 @@ export default function App() {
   const isLegacySave = Boolean(
     hasSave &&
       savedDataRef.current &&
-      (savedDataRef.current.activeMissionId.startsWith('m0') ||
-        savedDataRef.current.activeMissionId.startsWith('m1') ||
-        savedDataRef.current.completedMissionIds.some((id) => id.startsWith('m0') || id.startsWith('m1'))) &&
-      !savedDataRef.current.completedMissionIds.some((id) => id.startsWith('chron_'))
+      detectLegacyCampaignId({
+        activeMissionId: savedDataRef.current.activeMissionId,
+        completedMissionIds: savedDataRef.current.completedMissionIds,
+        decisions: savedDataRef.current.story?.decisions,
+      }) !== null &&
+      !savedDataRef.current.story?.storyFlags?.migratedFromLegacyCampaign
   );
 
   const updateRequired =
@@ -297,27 +301,34 @@ export default function App() {
     eng.unlockAudio();
     setMenuSettingsOpen(false);
     const curSave = savedDataRef.current;
-    const needsChroniclesIntro =
+    const needsEchoesIntro =
       !hasSave ||
       (!isLegacySave &&
-        curSave?.activeMissionId === 'chron_s1_01' &&
+        curSave?.activeMissionId === ACTIVE_ENTRY_MISSION_ID &&
         (curSave?.completedMissionIds.length ?? 0) === 0 &&
-        !curSave?.story?.seenCinematics.includes('chronicles_game_intro'));
-    if (needsChroniclesIntro) {
-      eng.startChroniclesCampaign();
+        !curSave?.story?.seenCinematics.includes('echoes_game_intro'));
+    if (needsEchoesIntro) {
+      eng.startEchoesCampaign();
       return;
     }
     setMode('playing');
     eng.setMode('playing');
   };
 
-  const handleStartChroniclesFromLegacy = () => {
+  const handleMigrateLegacySave = async () => {
     if (updateRequired) return;
     const eng = engineRef.current;
-    if (!eng) return;
+    const cur = savedDataRef.current;
+    if (!eng || !cur) return;
     eng.unlockAudio();
     setMenuSettingsOpen(false);
-    eng.startChroniclesCampaign();
+    const migrated = await SaveService.migrateLegacySaveToEchoes(cur);
+    savedDataRef.current = migrated;
+    setHasSave(true);
+    setLastSavedAt(migrated.savedAt);
+    setSettings(migrated.settings);
+    eng.loadSaveData(migrated);
+    eng.startEchoesCampaign();
   };
 
   const handleWatchIntro = () => {
@@ -327,7 +338,7 @@ export default function App() {
     eng.unlockAudio();
     setMenuSettingsOpen(false);
     if (!hasSave) {
-      eng.startChroniclesCampaign();
+      eng.startEchoesCampaign();
       return;
     }
     eng.replayIntroMovie();
@@ -350,7 +361,7 @@ export default function App() {
     eng.setTouchSprint(false);
     eng.loadSaveData(fresh);
     setMenuSettingsOpen(false);
-    eng.startChroniclesCampaign();
+    eng.startEchoesCampaign();
   };
 
   const handleSave = async () => {
@@ -483,7 +494,7 @@ export default function App() {
           onNewGame={() => void handleNewGame()}
           onOpenSettings={() => setMenuSettingsOpen(true)}
           onOpenCharacters={() => setShowcaseOpen(true)}
-          onStartChroniclesFromLegacy={handleStartChroniclesFromLegacy}
+          onMigrateLegacySave={() => void handleMigrateLegacySave()}
         />
       )}
 

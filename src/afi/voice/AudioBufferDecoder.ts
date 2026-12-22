@@ -6,6 +6,14 @@ export interface NormalizedAudioBytes {
   wasWrappedFromRawPcm: boolean;
 }
 
+export interface AudioLevelStats {
+  peakLinear: number;
+  rmsLinear: number;
+  peakDb: number;
+  rmsDb: number;
+  hasAudibleSignal: boolean;
+}
+
 export interface DecodedAudioResult {
   audioBuffer?: AudioBuffer;
   wavBytes: Uint8Array;
@@ -14,6 +22,189 @@ export interface DecodedAudioResult {
   channels: number;
   durationMs: number;
   formatDescription: string;
+  levelStats?: AudioLevelStats;
+}
+
+export function linearToDb(val: number): number {
+  if (!Number.isFinite(val) || val <= 1e-6) return -120;
+  return Math.round(20 * Math.log10(val) * 10) / 10;
+}
+
+/**
+ * Measures peak and active-speech RMS of mono/multi-channel PCM samples.
+ * Used to detect silent buffers and normalize quiet Piper TTS lines without clipping.
+ */
+export function analyzeSamplesLevel(samples: Float32Array): AudioLevelStats {
+  if (!samples || samples.length === 0) {
+    return { peakLinear: 0, rmsLinear: 0, peakDb: -120, rmsDb: -120, hasAudibleSignal: false };
+  }
+  let peak = 0;
+  let sqSum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Number.isFinite(samples[i]) ? Math.abs(samples[i]) : 0;
+    if (s > peak) peak = s;
+    sqSum += s * s;
+  }
+  const rawRms = Math.sqrt(sqSum / samples.length);
+  // Active-frame RMS ignores long leading/trailing pauses so quiet speakers are measured accurately
+  const activeThresh = Math.max(0.004, peak * 0.06);
+  let activeSq = 0;
+  let activeCount = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Number.isFinite(samples[i]) ? Math.abs(samples[i]) : 0;
+    if (s >= activeThresh) {
+      activeSq += s * s;
+      activeCount++;
+    }
+  }
+  const activeRms = activeCount > 0 ? Math.sqrt(activeSq / activeCount) : rawRms;
+  return {
+    peakLinear: peak,
+    rmsLinear: activeRms,
+    peakDb: linearToDb(peak),
+    rmsDb: linearToDb(activeRms),
+    hasAudibleSignal: peak >= 0.0018, // ~-55 dBFS
+  };
+}
+
+export function analyzeAudioBufferLevel(buffer: AudioBuffer): AudioLevelStats {
+  if (!buffer || buffer.length === 0) {
+    return { peakLinear: 0, rmsLinear: 0, peakDb: -120, rmsDb: -120, hasAudibleSignal: false };
+  }
+  if (buffer.numberOfChannels === 1) {
+    return analyzeSamplesLevel(buffer.getChannelData(0));
+  }
+  const len = buffer.length;
+  const chs = buffer.numberOfChannels;
+  let peak = 0;
+  let sqSum = 0;
+  for (let ch = 0; ch < chs; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      const s = Number.isFinite(data[i]) ? Math.abs(data[i]) : 0;
+      if (s > peak) peak = s;
+      sqSum += s * s;
+    }
+  }
+  const rms = Math.sqrt(sqSum / (len * chs));
+  return {
+    peakLinear: peak,
+    rmsLinear: rms,
+    peakDb: linearToDb(peak),
+    rmsDb: linearToDb(rms),
+    hasAudibleSignal: peak >= 0.0018,
+  };
+}
+
+/**
+ * Computes a safe linear gain multiplier to bring quiet neural speech (e.g. Piper at -24 dBFS)
+ * up to a clear, consistent phone-speaker target (~-13.5 dBFS active RMS) without hard clipping.
+ */
+export function computeSpeechNormalizationGain(
+  stats: AudioLevelStats,
+  targetRmsDb = -13.5,
+  maxPeakLinear = 0.92,
+  maxBoost = 4.2
+): { gain: number; status: 'ok' | 'quiet-boosted' | 'silent' | 'clipped' } {
+  if (!stats.hasAudibleSignal || stats.peakLinear <= 1e-5) {
+    return { gain: 1.0, status: 'silent' };
+  }
+  if (stats.peakLinear >= 0.995) {
+    return { gain: Math.min(1.0, maxPeakLinear / stats.peakLinear), status: 'clipped' };
+  }
+  const targetRms = Math.pow(10, targetRmsDb / 20);
+  const desiredGain = targetRms / Math.max(stats.rmsLinear, 1e-4);
+  const peakLimitedGain = maxPeakLinear / stats.peakLinear;
+  // Allow modest boost even if peak hits ceiling (WebAudio compressor catches tiny transients safely)
+  const safeGain = Math.max(0.65, Math.min(maxBoost, Math.min(desiredGain, peakLimitedGain * 1.15)));
+  const rounded = Math.round(safeGain * 100) / 100;
+  return {
+    gain: rounded,
+    status: rounded >= 1.25 ? 'quiet-boosted' : 'ok',
+  };
+}
+
+/**
+ * Normalizes a PCM16 WAV byte array in-place onto a fresh copy with soft limiting above 0.88,
+ * ensuring the HTMLAudioElement fallback matches WebAudio speech loudness on phone speakers.
+ */
+export function normalizePcm16WavBytes(
+  wavBytes: Uint8Array,
+  targetRmsDb = -13.5
+): { wavBytes: Uint8Array; stats: AudioLevelStats; appliedGain: number; status: 'ok' | 'quiet-boosted' | 'silent' | 'clipped' } {
+  if (
+    wavBytes.length < 44 ||
+    readAscii(wavBytes, 0, 4) !== 'RIFF' ||
+    readAscii(wavBytes, 8, 4) !== 'WAVE'
+  ) {
+    return {
+      wavBytes,
+      stats: { peakLinear: 0.5, rmsLinear: 0.15, peakDb: -6, rmsDb: -16.5, hasAudibleSignal: true },
+      appliedGain: 1.0,
+      status: 'ok',
+    };
+  }
+  const copy = new Uint8Array(wavBytes.length);
+  copy.set(wavBytes);
+  const view = new DataView(copy.buffer, copy.byteOffset, copy.byteLength);
+  const audioFormat = view.getUint16(20, true);
+  const channels = view.getUint16(22, true);
+  const bitsPerSample = view.getUint16(34, true);
+  if (audioFormat !== 1 || bitsPerSample !== 16 || channels < 1 || channels > 2) {
+    return {
+      wavBytes,
+      stats: { peakLinear: 0.5, rmsLinear: 0.15, peakDb: -6, rmsDb: -16.5, hasAudibleSignal: true },
+      appliedGain: 1.0,
+      status: 'ok',
+    };
+  }
+
+  let offset = 12;
+  let dataOffset = -1;
+  let dataSize = 0;
+  while (offset + 8 <= copy.length) {
+    const chunkId = readAscii(copy, offset, 4);
+    const chunkSize = view.getUint32(offset + 4, true);
+    if (chunkId === 'data') {
+      dataOffset = offset + 8;
+      dataSize = Math.min(chunkSize, copy.length - dataOffset);
+      break;
+    }
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+  const sampleCount = dataOffset >= 0 ? Math.floor(dataSize / 2) : 0;
+  if (dataOffset < 0 || sampleCount < 16) {
+    return {
+      wavBytes: copy,
+      stats: { peakLinear: 0, rmsLinear: 0, peakDb: -120, rmsDb: -120, hasAudibleSignal: false },
+      appliedGain: 1.0,
+      status: 'silent',
+    };
+  }
+
+  const samples = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    samples[i] = view.getInt16(dataOffset + i * 2, true) / 32768;
+  }
+  const stats = analyzeSamplesLevel(samples);
+  const { gain, status } = computeSpeechNormalizationGain(stats, targetRmsDb, 0.92, 4.2);
+
+  if (status === 'silent' || (status !== 'clipped' && Math.abs(gain - 1.0) < 0.08)) {
+    return { wavBytes: copy, stats, appliedGain: 1.0, status };
+  }
+
+  for (let i = 0; i < sampleCount; i++) {
+    const v = samples[i] * gain;
+    const absV = Math.abs(v);
+    const limited =
+      absV > 0.88
+        ? Math.sign(v) * (0.88 + 0.09 * Math.tanh((absV - 0.88) / 0.09))
+        : v;
+    const clamped = Math.max(-1, Math.min(1, limited));
+    view.setInt16(dataOffset + i * 2, clamped < 0 ? (clamped * 0x8000) | 0 : (clamped * 0x7fff) | 0, true);
+  }
+
+  return { wavBytes: copy, stats, appliedGain: gain, status };
 }
 
 function readAscii(bytes: Uint8Array, start: number, len: number): string {
@@ -210,6 +401,7 @@ export async function decodeAudioForPlayback(
         formatDescription: `${norm.mimeType} ${decoded.sampleRate}Hz ${decoded.numberOfChannels}ch${
           norm.wasWrappedFromRawPcm ? ' (PCM->WAV)' : ''
         }`,
+        levelStats: analyzeAudioBufferLevel(decoded),
       };
     } catch {
       // 2. Direct PCM16 WAV parser fallback (bypasses Android WebView decodeAudioData quirks)
@@ -223,6 +415,7 @@ export async function decodeAudioForPlayback(
           channels: pcmBuf.numberOfChannels,
           durationMs: Math.round(pcmBuf.duration * 1000),
           formatDescription: `${norm.mimeType} ${pcmBuf.sampleRate}Hz ${pcmBuf.numberOfChannels}ch (PCM direct)`,
+          levelStats: analyzeAudioBufferLevel(pcmBuf),
         };
       }
     }

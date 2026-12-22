@@ -243,7 +243,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             )}
 
-            {hud.activeObjective?.id === 'chron_01_rent_home' && (
+            {!hud.housing.rentedHomeId && hud.activeMission?.id === 'echoes_01_foundation' && (
               <button
                 type="button"
                 onClick={onOpenHousing}
@@ -340,7 +340,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
 
           {/* Mobile Housing Board button during Mission 01 home search */}
-          {hud.activeObjective?.id === 'chron_01_rent_home' && (
+          {!hud.housing.rentedHomeId && hud.activeMission?.id === 'echoes_01_foundation' && (
             <button
               type="button"
               onClick={onOpenHousing}

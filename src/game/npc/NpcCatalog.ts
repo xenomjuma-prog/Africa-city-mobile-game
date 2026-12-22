@@ -47,8 +47,8 @@ export const NPC_CATALOG: NpcProfile[] = [
     roleTag: 'Mentor · Old Guard',
     districtId: 'cbd',
     locationLabel: 'Uhuru Plaza',
-    personality: 'Calm, welcoming, sharp guide who knows everyone in Mji Mkuu — carrying one heavy secret from ten years ago.',
-    bio: 'Worked beside Juma’s late uncle Samuel before the old transport co-op dissolved. Guides newcomers around Uhuru Plaza while keeping quiet watch over Duka Row.',
+    personality: 'Calm, welcoming, observant guide who knows every corner of Mji Mkuu.',
+    bio: 'Longtime resident of Mji Mkuu who welcomes newcomers around Uhuru Plaza and Central Avenue.',
     voiceName: 'Fenrir',
     accentColor: '#e59a24',
     greeting:
@@ -83,24 +83,18 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'sw',
       },
       {
-        label: 'Tell me about Uncle Samuel',
-        playerText: 'What do you remember about my uncle Samuel and the old co-op?',
-        reply: 'Samuel built the cleanest driver co-op this city ever saw. When Kibo moved in ten years ago, good people had to make painful choices just to survive.',
+        label: 'How do I get around Mji Mkuu?',
+        playerText: 'What is the best way to explore the city districts?',
+        reply: 'Walk Central Avenue for shops and cafés, or hop on a matatu, taxi, or Metro-Rail to reach the outer districts quickly.',
         lang: 'en',
       },
       {
         label: 'Rada ni gani leo?',
         playerText: 'Rada ni gani leo mtaa?',
-        reply: 'Mtaa iko safi kabisa! All four outer highways are open now — Westgate, Enterprise, Karen-Ridge, and down to Pwani Coast.',
+        reply: 'Mtaa iko safi kabisa! All ten districts and highways are open — explore at your own pace.',
         lang: 'sheng',
       },
     ],
-    decisionReactions: {
-      'dec_david:forgive_david': 'You showed me mercy I barely deserved, Juma. I stand with you in the open now.',
-      'dec_david:confront_david': 'You chose complete truth over an old man’s pride. It hurts, Juma, but I respect it.',
-      'dec_final:ending_people': 'The city breathes free again. Samuel’s name finally sits where it belongs.',
-      'dec_final:ending_empire': 'Be careful inside that glass tower, kijana. Heights change how people look down.',
-    },
   },
   {
     id: 'brian',
@@ -165,12 +159,6 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'sheng',
       },
     ],
-    decisionReactions: {
-      'dec_loyalty:protect_brian': 'You really had my back with that customs slip, bro. Duka Row owes you big.',
-      'dec_loyalty:tell_grace': 'Inspectors kept asking questions all week after you passed that slip… I hope it was worth it, man.',
-      'dec_loyalty:refuse': 'I sorted the storeroom myself, bro. Just glad Kibo stopped sniffing near my shutters.',
-      'dec_final:ending_people': 'We keep our leases forever! Best morning Central Avenue has seen in ten years.',
-    },
   },
   {
     id: 'amina',
@@ -229,12 +217,6 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_business:support_zuri': 'Standing with Zuri’s drivers took real heart, mwanangu. Chai is on the house whenever you need breath.',
-      'dec_business:support_hassan': 'Kibo pays big shillings, Juma, just don’t let their glass walls make you forget who fed you first.',
-      'dec_final:ending_empire': 'My patio is still standing, yes… though the street feels colder with Kibo flags overhead.',
-      'dec_final:ending_people': 'Pilau for the whole avenue! You saved our home, Juma!',
-    },
   },
   {
     id: 'kevin',
@@ -292,11 +274,6 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_business:support_zuri': 'The whole taxi rank cheered when you picked Zuri’s co-op, boss!',
-      'dec_trust:trust_baraka': 'Baraka talks smooth like oil, Juma — glad his pier intel actually held water.',
-      'dec_final:ending_shadow': 'Quiet peace on the avenues and full fares every evening. Classic smooth operator move.',
-    },
   },
   {
     id: 'wanjiku',
@@ -336,7 +313,7 @@ export const NPC_CATALOG: NpcProfile[] = [
       {
         label: 'Mambo Wanjiku!',
         playerText: 'Mambo Wanjiku! Unafanya nini sokoni?',
-        reply: 'Poa sana! Natafuta vitenge vya rangi nzuri za collection mpya. If Kibo clears Soko, half of Mji Mkuu’s creativity goes with it.',
+        reply: 'Poa sana! Natafuta vitenge vya rangi nzuri za collection mpya. Soko Market is always bursting with life and color.',
         lang: 'sw',
       },
       {
@@ -352,28 +329,24 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_business:support_zuri': 'Keeping independent shops alive keeps real African design alive. Asante, Juma!',
-      'dec_final:ending_people': 'I stitched a special Heritage Kitenge in your honor — check your wardrobe!',
-    },
   },
 
   // =========================================================
-  // MILESTONE 8: 6 NEW ORIGINAL STORY CHARACTERS
+  // CITY RESIDENTS & DISTRICT FIGURES
   // =========================================================
   {
     id: 'neema',
     name: 'Neema',
     occupation: 'Investigative Journalist',
-    roleTag: 'Juma’s Sister · Press',
+    roleTag: 'Press · Karen-Ridge',
     districtId: 'suburban',
-    locationLabel: 'Jacaranda Ridge Press · Karen-Ridge',
-    personality: 'Fearless, razor-sharp, fiercely principled reporter with deep affection for her brother Juma.',
-    bio: 'Juma’s older sister. Runs an independent investigative desk in Karen-Ridge tracking the disappearance of Uncle Samuel’s original transport co-op deed.',
+    locationLabel: 'Karen-Ridge Press Desk',
+    personality: 'Fearless, sharp-eyed, principled reporter covering Mji Mkuu civic life.',
+    bio: 'Runs an independent press desk in Karen-Ridge reporting on growth, infrastructure, and neighborhood voices across Mji Mkuu.',
     voiceName: 'Zephyr',
     accentColor: '#34d399',
     greeting:
-      'Juma! Finally made it up the hill to Karen-Ridge. Keep your phone charged and your eyes wide — Kibo’s eviction draft hits harder than anyone guessed.',
+      'Karibu Karen-Ridge! Quiet hills, crisp air, and plenty happening down in the city below.',
     appearance: {
       gender: 'female',
       skinColor: '#5a3622',
@@ -390,53 +363,45 @@ export const NPC_CATALOG: NpcProfile[] = [
     },
     homePos: { x: -30, z: -206 },
     routines: [
-      { period: 'Morning', pos: { x: -30, z: -206 }, activity: 'Sorting eviction leaks at Jacaranda Press', faceYaw: 0.35 },
+      { period: 'Morning', pos: { x: -30, z: -206 }, activity: 'Sorting press notes in Karen-Ridge', faceYaw: 0.35 },
       { period: 'Afternoon', pos: { x: -24, z: -202 }, activity: 'Checking notes beneath the jacarandas', faceYaw: 0.6 },
       { period: 'Evening', pos: { x: -32, z: -208 }, activity: 'Filing stories before dusk deadline', faceYaw: 0.2 },
       { period: 'Night', pos: { x: -30, z: -206 }, activity: 'Verifying sources over highland coffee', faceYaw: 0.4 },
     ],
     quickPrompts: [
       {
-        label: 'Habari Neema, what did you find?',
-        playerText: 'Habari Neema, what’s inside Kibo’s eviction file?',
-        reply: 'Shell companies routing through Enterprise Yard straight to a dissolved 2016 deed — Uncle Samuel’s Jacaranda Ledger. If we find the original, Kibo’s claim collapses.',
+        label: 'Habari Neema, how is the beat?',
+        playerText: 'What is making headlines across Mji Mkuu?',
+        reply: 'Transit upgrades, new skyline towers in Upper Hill, and coastal trade down at Pwani Bay. Every district has its own story.',
         lang: 'en',
       },
       {
         label: 'Unaamini Inspector Grace?',
         playerText: 'Je, unaamini Inspector Grace wa Westgate?',
-        reply: 'Ndiyo — Grace ni mkali lakini hapendi rushwa. Give her solid paper, not rumors, and she will move mountains.',
+        reply: 'Ndiyo — Grace ni mkali na anapenda haki. She keeps her desk by the Westgate Civic Annex.',
         lang: 'sw',
       },
       {
-        label: 'Stay safe up here, sis',
+        label: 'Stay safe up here',
         playerText: 'Take care of yourself up here in Karen-Ridge.',
-        reply: 'Usijali, bro. Journalists run on stubbornness and Kenyan AA espresso. Just watch yourself around Hassan Karanja.',
-        lang: 'sheng',
+        reply: 'Asante! Enjoy the hillside views and stop by anytime.',
+        lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_loyalty:tell_grace': 'Passing that customs stub to Grace gave my article bulletproof backing. Proud of you.',
-      'dec_david:confront_david': 'That was the hardest call imaginable, Juma. Total accountability — no exceptions.',
-      'dec_david:forgive_david': 'I’m still angry at David for ten years of silence… but if he testifies honestly, I’ll print his courage too.',
-      'dec_final:ending_people': 'Front page across East Africa! Uncle Samuel’s ledger is finally free.',
-      'dec_final:ending_empire': 'A corner office at Kibo? Don’t expect me to clap when you write us a check, Juma.',
-      'dec_final:ending_shadow': 'You saved the shops, bro… I just wish the public got the full story too.',
-    },
   },
   {
     id: 'hassan',
     name: 'Hassan Karanja',
-    occupation: 'CEO · Kibo Holdings',
-    roleTag: 'Tycoon · Antagonist / Patron',
+    occupation: 'Commercial Executive',
+    roleTag: 'Westgate Business',
     districtId: 'commercial',
-    locationLabel: 'Kibo Holdings Tower · Westgate',
-    personality: 'Charismatic, immaculate, persuasive visionary who believes ruthless progress justifies bending old rules.',
-    bio: 'Architect of Westgate’s shimmering glass skyline. Ten years ago he absorbed Samuel’s transport co-op — now he wants Central District’s core for the Ring-Road project.',
+    locationLabel: 'Westgate Tower Plaza',
+    personality: 'Charismatic, immaculate, persuasive visionary focused on Westgate’s skyline.',
+    bio: 'Senior commercial executive overseeing high-rise towers and retail plazas in Westgate.',
     voiceName: 'Fenrir',
     accentColor: '#f59e0b',
     greeting:
-      'Welcome to Westgate, Juma. Look up at those towers — ambition built them, not committees. Let’s see whether you think like a passenger or an owner.',
+      'Welcome to Westgate. Look up at those towers — ambition built them, not committees.',
     appearance: {
       gender: 'male',
       skinColor: '#633c24',
@@ -455,37 +420,24 @@ export const NPC_CATALOG: NpcProfile[] = [
     homePos: { x: -202, z: -18 },
     routines: [
       { period: 'Morning', pos: { x: -202, z: -18 }, activity: 'Reviewing Westgate skyline plans', faceYaw: Math.PI * 0.5 },
-      { period: 'Afternoon', pos: { x: -200, z: -24 }, activity: 'Briefing directors outside Kibo lobby', faceYaw: Math.PI * 0.45 },
+      { period: 'Afternoon', pos: { x: -200, z: -24 }, activity: 'Briefing directors outside the lobby', faceYaw: Math.PI * 0.45 },
       { period: 'Evening', pos: { x: -202, z: -16 }, activity: 'Watching gold glass reflections at dusk', faceYaw: Math.PI * 0.55 },
       { period: 'Night', pos: { x: -203, z: -22 }, activity: 'Taking late international calls', faceYaw: Math.PI * 0.5 },
     ],
     quickPrompts: [
       {
-        label: 'Why evict Soko Market?',
-        playerText: 'Why does Kibo want to demolish Duka Row and Soko Market?',
-        reply: 'Cities evolve or they stagnate, Juma. New transit stations triple commerce — sentimentalists always complain until the glass catches the sun.',
-        lang: 'en',
-      },
-      {
-        label: 'What happened to Samuel?',
-        playerText: 'Tell me straight — what happened to my uncle ten years ago?',
-        reply: 'Samuel had vision without capital. When the creditors knocked, Kibo Holdings kept the freight moving. Even David agreed at the time.',
+        label: 'How is Westgate growing?',
+        playerText: 'How is commercial development moving in Westgate?',
+        reply: 'Cities evolve or they stagnate. Transit stations and glass towers keep Mji Mkuu connected to the whole region.',
         lang: 'en',
       },
       {
         label: 'Biashara iko aje Westgate?',
         playerText: 'Biashara iko aje hapa Westgate?',
-        reply: 'Inang’aa kama dhahabu. Step inside Kibo’s marble lobby if you want a taste of real scale.',
+        reply: 'Inang’aa kama dhahabu. Westgate stays busy from dawn until midnight.',
         lang: 'sw',
       },
     ],
-    decisionReactions: {
-      'dec_business:support_hassan': 'You picked the winning table, Juma. Expect larger margins ahead.',
-      'dec_business:support_zuri': 'Charity makes fine speeches and empty pockets. Don’t come asking for credit when Zuri’s trucks stall.',
-      'dec_final:ending_empire': 'Partner! The brass plaque beside my office is already engraved with your name.',
-      'dec_final:ending_people': 'Lawyers will tie this audit up for years, Juma… though I admit you played a bolder hand than I expected.',
-      'dec_final:ending_shadow': 'A signed moratorium for silence. Brutally practical — almost worthy of Kibo.',
-    },
   },
   {
     id: 'zuri',
@@ -495,11 +447,11 @@ export const NPC_CATALOG: NpcProfile[] = [
     districtId: 'industrial',
     locationLabel: 'Enterprise Depot · Industrial',
     personality: 'Direct, fearless, pragmatic engineer who speaks with wrench-in-hand honesty and rallies working drivers.',
-    bio: 'Rebuilt what remained of Samuel’s driver union inside Enterprise Industrial yard. Fights daily to keep independent matatus and freight trucks rolling.',
+    bio: 'Coordinates independent matatu maintenance and freight schedules inside Enterprise Industrial yard.',
     voiceName: 'Kore',
     accentColor: '#fb923c',
     greeting:
-      'Karibu Enterprise Yard! Mind the forklift lanes, Juma. If Hassan sent you to offer pennies for our bays, save your breath — otherwise grab a coffee and talk.',
+      'Karibu Enterprise Yard! Mind the forklift lanes, and stop by the Auto Garage bay whenever you need a quick tune-up.',
     appearance: {
       gender: 'female',
       skinColor: '#4c2d1b',
@@ -519,7 +471,7 @@ export const NPC_CATALOG: NpcProfile[] = [
       { period: 'Morning', pos: { x: 194, z: -18 }, activity: 'Dispatching early morning cargo rigs', faceYaw: -0.4 },
       { period: 'Afternoon', pos: { x: 198, z: -16 }, activity: 'Checking container manifests', faceYaw: -0.2 },
       { period: 'Evening', pos: { x: 194, z: -20 }, activity: 'Inspecting depot gates before shift change', faceYaw: -0.5 },
-      { period: 'Night', pos: { x: 195, z: -18 }, activity: 'Watching the cranes near Warehouse Seven', faceYaw: 0.8 },
+      { period: 'Night', pos: { x: 195, z: -18 }, activity: 'Checking evening crane shifts', faceYaw: 0.8 },
     ],
     quickPrompts: [
       {
@@ -529,24 +481,12 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'en',
       },
       {
-        label: 'What’s inside Warehouse 07?',
-        playerText: 'What is Kibo hiding inside Warehouse Seven?',
-        reply: 'Locked bonded cargo that only moves after midnight. No driver from our union is allowed inside the fence — suspicious as hell.',
-        lang: 'en',
-      },
-      {
         label: 'Kazi iko aje leo?',
         playerText: 'Kazi iko aje hapa industrial area?',
-        reply: 'Moto kabisa! Umoja ni nguvu — as long as our axles spin, Kibo cannot starve this city.',
+        reply: 'Moto kabisa! Umoja ni nguvu — our rigs keep Mji Mkuu supplied around the clock.',
         lang: 'sw',
       },
     ],
-    decisionReactions: {
-      'dec_business:support_zuri': 'You chose grease and honor over marble. Every mechanic in Enterprise has your back.',
-      'dec_business:support_hassan': 'Save the polite smile, Juma. You took Kibo’s check while my drivers fight for diesel.',
-      'dec_trust:distrust_baraka': 'Good instinct ignoring harbor brokers. Clean hands win long fights.',
-      'dec_final:ending_people': 'The rail siding stays ours! Every truck horn on the highway today is for you!',
-    },
   },
   {
     id: 'baraka',
@@ -556,11 +496,11 @@ export const NPC_CATALOG: NpcProfile[] = [
     districtId: 'coastal',
     locationLabel: 'Old Dhow Pier · Pwani Coast',
     personality: 'Cool, enigmatic coastal negotiator who weighs every secret against the tide and prefers clever truces over brawls.',
-    bio: 'Knows every shipping clerk from Enterprise siding to Pwani’s coral reef. Serves neither Hassan nor Inspector Grace — only survival and leverage.',
+    bio: 'Knows every shipping clerk and dock route along Pwani Coast’s Old Dhow Pier.',
     voiceName: 'Charon',
     accentColor: '#38bdf8',
     greeting:
-      'Ah, ocean breeze suits a highland newcomer. I’m Baraka. Out here on Old Dhow Pier, secrets travel faster than lateen sails.',
+      'Ah, ocean breeze suits a traveler. I’m Baraka. Out here on Old Dhow Pier, the tide sets the pace.',
     appearance: {
       gender: 'male',
       skinColor: '#6f452a',
@@ -579,35 +519,24 @@ export const NPC_CATALOG: NpcProfile[] = [
     homePos: { x: 36, z: 238 },
     routines: [
       { period: 'Morning', pos: { x: 36, z: 238 }, activity: 'Watching dhows launch off Old Pier', faceYaw: Math.PI },
-      { period: 'Afternoon', pos: { x: 36, z: 242 }, activity: 'Smoking cardamom cloves by the pilings', faceYaw: Math.PI * 0.92 },
+      { period: 'Afternoon', pos: { x: 36, z: 242 }, activity: 'Relaxing by the timber pilings', faceYaw: Math.PI * 0.92 },
       { period: 'Evening', pos: { x: 36, z: 240 }, activity: 'Listening to evening harbor radio', faceYaw: Math.PI },
-      { period: 'Night', pos: { x: 36, z: 236 }, activity: 'Meeting quiet couriers under pier stars', faceYaw: Math.PI },
+      { period: 'Night', pos: { x: 36, z: 236 }, activity: 'Watching lanterns across Pwani Bay', faceYaw: Math.PI },
     ],
     quickPrompts: [
       {
-        label: 'Whose side are you on?',
-        playerText: 'Are you working for Hassan or for the city?',
-        reply: 'I work for the tide, rafiki. Kings shout, investigators file folders, and the ocean swallows both. Smart brokers survive the splash.',
-        lang: 'en',
-      },
-      {
         label: 'Rada ya pwani ni gani?',
         playerText: 'Rada ya bahari iko aje leo?',
-        reply: 'Bahari imetulia, upepo safi. Enjoy the view while you can — the storm inside Kibo’s ledger is heading straight back to CBD.',
+        reply: 'Bahari imetulia, upepo safi. Enjoy the coastal breeze and fresh seafood down by the promenade.',
         lang: 'sheng',
       },
       {
         label: 'Tell me about these dhows',
         playerText: 'Who builds the wooden sailboats out in Pwani Bay?',
-        reply: 'Mzee Omar Bakari up near Pwani Spice Café. He carved boats for thirty years — and knew your uncle Samuel better than most.',
+        reply: 'Mzee Omar Bakari up near Pwani Spice Café. He carved boats along this shoreline for thirty years.',
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_trust:trust_baraka': 'See? My word was worth every shilling. East gate opened like butter.',
-      'dec_trust:distrust_baraka': 'Still breathing after running Warehouse Seven the hard way? Respect, kid.',
-      'dec_final:ending_shadow': 'A masterpiece of quiet leverage. The cedar chest sleeps safely beneath the coral.',
-    },
   },
   {
     id: 'grace',
@@ -617,11 +546,11 @@ export const NPC_CATALOG: NpcProfile[] = [
     districtId: 'commercial',
     locationLabel: 'Westgate Civic Annex',
     personality: 'Composed, incorruptible, sharp-eyed prosecutor building a methodical case against illegal zoning takeovers.',
-    bio: 'Heads the Municipal Land & Customs Taskforce right across the avenue from Kibo Holdings, refusing every quiet buyout offered to her desk.',
+    bio: 'Serves at the Municipal Land & Customs Taskforce office in Westgate Civic Annex.',
     voiceName: 'Kore',
     accentColor: '#c084fc',
     greeting:
-      'Good day, Juma. I’m Inspector Grace. Stay on the right side of the traffic lights — and if you come across forged customs stubs, my door is open.',
+      'Good day. I’m Inspector Grace at the Westgate Civic Annex. Stay safe on the roads and enjoy Mji Mkuu.',
     appearance: {
       gender: 'female',
       skinColor: '#4e2f1e',
@@ -643,30 +572,18 @@ export const NPC_CATALOG: NpcProfile[] = [
     ],
     quickPrompts: [
       {
-        label: 'Why hasn’t Kibo been stopped?',
-        playerText: 'If Kibo forged the deed, why haven’t the courts stopped them?',
-        reply: 'Because courts rule on notarized originals, not tea-shop rumors. Bring me the real Jacaranda Ledger and I sign the injunction before lunch.',
-        lang: 'en',
-      },
-      {
         label: 'Haki itapatikana?',
         playerText: 'Je, kweli haki itapatikana hapa Mji Mkuu?',
-        reply: 'Haki huchelewa lakini haipotei. We need citizens with courage — like your sister Neema.',
+        reply: 'Haki huchelewa lakini haipotei. Good civic work always starts with verified records.',
         lang: 'sw',
       },
       {
         label: 'How is security in Westgate?',
         playerText: 'Any advice for staying out of trouble in Westgate?',
-        reply: 'Keep your receipts clean, watch the private towers, and never sign a contract you didn’t read twice.',
+        reply: 'Follow the traffic signals, keep your paperwork organized, and drive responsibly.',
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_loyalty:tell_grace': 'That customs receipt unlocked two bank subpoenas. Thank you for trusting the law.',
-      'dec_loyalty:protect_brian': 'A receipt disappeared from Duka Row. I hope loyalty doesn’t blind you when bigger stakes arrive.',
-      'dec_final:ending_people': 'Freeze orders are stamped and served. Mji Mkuu owes you and Neema a debt.',
-      'dec_final:ending_shadow': 'The evictions stopped, yes — though I still wonder where that cedar chest vanished.',
-    },
   },
   {
     id: 'omar',
@@ -676,12 +593,12 @@ export const NPC_CATALOG: NpcProfile[] = [
     districtId: 'coastal',
     locationLabel: 'Pwani Spice Café · Coastal Strip',
     personality: 'Serene, poetic, wise Swahili craftsman who remembers Mji Mkuu before the glass towers rose.',
-    bio: 'Lifelong friend of Juma’s late uncle Samuel. Guarded the locked cedar chest containing the Jacaranda Ledger for ten quiet years beside Pwani Bay.',
+    bio: 'Master Swahili boatbuilder at Pwani Spice Café who remembers Mji Mkuu before the glass towers rose.',
     voiceName: 'Charon',
     accentColor: '#2dd4bf',
     hasShop: 'restaurant',
     greeting:
-      'Asalaam alaykum, kijana. Karibu Pwani! The sea remembers every promise made inland. Sit a while by the Spice Café and breathe the salt air.',
+      'Asalaam alaykum, kijana. Karibu Pwani! Sit a while by the Spice Café and breathe the salt air.',
     appearance: {
       gender: 'male',
       skinColor: '#72492d',
@@ -711,27 +628,16 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'sw',
       },
       {
-        label: 'Tell me about the cedar chest',
-        playerText: 'Why did Uncle Samuel leave his cedar chest with you?',
-        reply: 'Because glass shatters and banks forget, kijana — but a boatbuilder keeps wood dry through any monsoon. Only the key from Warehouse Seven opens it.',
-        lang: 'en',
-      },
-      {
         label: 'Any hidden gems nearby?',
         playerText: 'Are there quiet sights worth exploring along the coast?',
         reply: 'Walk west past the café to the Coral Lantern Shrine at the cove edge. Fishermen light it every evening for the dhows.',
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_david:forgive_david': 'Mercy is heavier than anger, and twice as strong. Samuel would have nodded.',
-      'dec_final:ending_people': 'Truth floats at last, bright as morning foam on Pwani reef.',
-      'dec_final:ending_shadow': 'My chest stays sealed beneath the tide. Guard the peace you traded for it.',
-    },
   },
 
   // =========================================================
-  // THE MJI MKUU CHRONICLES CHARACTERS
+  // ADDITIONAL MJI MKUU CHARACTERS
   // =========================================================
   {
     id: 'malik',
@@ -771,26 +677,16 @@ export const NPC_CATALOG: NpcProfile[] = [
       {
         label: 'Habari ya routes, Malik?',
         playerText: 'How are the matatu routes running this morning?',
-        reply: 'Barabara ni safi! We have 35 stages humming from Kenyatta Ave to Eastlands. Corporate tycoons want our licenses, but the commuters stand with us.',
+        reply: 'Barabara ni safi! We have 35 stages humming from Kenyatta Ave to Eastlands.',
         lang: 'sheng',
       },
       {
         label: 'Tell me about the transport network',
         playerText: 'What is your vision for Mji Mkuu transit?',
-        reply: 'An independent grid owned by the people who drive it. Fast express lanes, honest fares, and Nganyas that show the pride of this metropolis.',
-        lang: 'en',
-      },
-      {
-        label: 'My father’s business records',
-        playerText: 'Did your drivers ever hear about my father’s transport agreement?',
-        reply: 'The old highland pact? Yes, brother. Before the towers went up, your father signed with the original drivers’ union. Some people would pay fortunes to keep those papers buried.',
+        reply: 'An independent grid owned by the people who drive it — fast express lanes, honest fares, and Nganyas that show the pride of this city.',
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_chron_s1:partner_victor': 'You sat with Victor Mbele, Juma? Don’t let corporate chrome blind you to who keeps the city moving.',
-      'dec_chron_s1:partner_malik_nadia': 'Umoja ni nguvu! With Nadia’s strategy and our drivers on the road, nobody can squeeze us off the boulevard.',
-    },
   },
   {
     id: 'nadia',
@@ -829,20 +725,10 @@ export const NPC_CATALOG: NpcProfile[] = [
       {
         label: 'Market update, Nadia?',
         playerText: 'What does the Westgate commercial landscape look like?',
-        reply: 'High yields, high risk. Victor Mbele is acquiring development rights along the expressway, but Kibo Holdings still holds prime retail concessions.',
-        lang: 'en',
-      },
-      {
-        label: 'Auditing my father’s records',
-        playerText: 'Can you analyze the historical documents my father left behind?',
-        reply: 'The structure of the agreement is brilliant: a reciprocal equity clause between highland cooperatives and civic authorities. If valid, you hold legal claims worth millions.',
+        reply: 'Westgate and Upper Hill move fast — read every contract carefully and stay sharp on the avenues.',
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_chron_s1:partner_victor': 'Victor’s capital is vast, but read the covenants carefully. He never offers a seat without taking collateral.',
-      'dec_chron_s1:partner_malik_nadia': 'A prudent, sustainable move. Maintaining operational independence preserves our strategic leverage for Season 2.',
-    },
   },
   {
     id: 'victor',
@@ -891,10 +777,6 @@ export const NPC_CATALOG: NpcProfile[] = [
         lang: 'en',
       },
     ],
-    decisionReactions: {
-      'dec_chron_s1:partner_victor': 'Welcome to the apex, Juma. Together we will redraw Mji Mkuu’s skyline from the penthouse down.',
-      'dec_chron_s1:partner_malik_nadia': 'Disappointing sentimentality. Small shops and dusty stages will never build an empire, my friend.',
-    },
   },
   {
     id: 'kito',
@@ -981,14 +863,8 @@ export const NPC_CATALOG: NpcProfile[] = [
       {
         label: 'Shikamoo, Mama Zawadi',
         playerText: 'Shikamoo, Mama Zawadi. How is Soko Market holding up?',
-        reply: 'Marahaba, kijana! Soko is standing strong. The developers send surveyors every month, but we have forty years of community roots in this red soil.',
+        reply: 'Marahaba, kijana! Soko is standing strong. Forty years of community roots keep this market alive.',
         lang: 'sw',
-      },
-      {
-        label: 'My father’s legacy',
-        playerText: 'What was my father really like when you worked together?',
-        reply: 'He believed a city without its ordinary people is just cold concrete. He wrote that into his ledger, and he defended our leases with his own savings.',
-        lang: 'en',
       },
     ],
   },
@@ -1002,33 +878,19 @@ export function getNpcById(id: string): NpcProfile | undefined {
  * Picks the most relevant decision reaction line for an NPC, if any.
  */
 export function getLatestNpcDecisionReaction(
-  npc: NpcProfile,
-  story?: StoryState | null
+  _npc: NpcProfile,
+  _story?: StoryState | null
 ): string | null {
-  if (!npc.decisionReactions || !story) return null;
-  const order: Array<[keyof StoryState['decisions'], string | undefined]> = [
-    ['dec_final', story.decisions.dec_final],
-    ['dec_david', story.decisions.dec_david],
-    ['dec_trust', story.decisions.dec_trust],
-    ['dec_business', story.decisions.dec_business],
-    ['dec_loyalty', story.decisions.dec_loyalty],
-  ];
-  for (const [dId, opt] of order) {
-    if (!opt) continue;
-    const key = `${dId}:${opt}`;
-    const line = npc.decisionReactions[key];
-    if (line) return line;
-  }
   return null;
 }
 
 /**
- * Picks the best predefined local reply when playing offline, reacting to story state when relevant.
+ * Picks the best predefined local reply when playing offline.
  */
 export function matchOfflineReply(
   npc: NpcProfile,
   playerInput: string,
-  story?: StoryState | null
+  _story?: StoryState | null
 ): string {
   const low = playerInput.toLowerCase();
 
@@ -1037,18 +899,6 @@ export function matchOfflineReply(
     (q) => q.playerText.toLowerCase() === low.trim() || q.label.toLowerCase() === low.trim()
   );
   if (exact) return exact.reply;
-
-  if (
-    low.includes('ledger') ||
-    low.includes('samuel') ||
-    low.includes('decision') ||
-    low.includes('choice') ||
-    low.includes('kibo') ||
-    low.includes('story')
-  ) {
-    const reaction = getLatestNpcDecisionReaction(npc, story);
-    if (reaction) return reaction;
-  }
 
   if (low.includes('chakula') || low.includes('food') || low.includes('eat') || low.includes('hungry') || low.includes('pilau') || low.includes('biryani')) {
     return npc.id === 'amina' || npc.id === 'omar'
@@ -1072,8 +922,6 @@ export function matchOfflineReply(
     return 'Follow Central Avenue straight south past Kilimani to reach Pwani Coastal Strip, the Spice Café, and Old Dhow Pier.';
   }
   if (low.includes('sasa') || low.includes('habari') || low.includes('mambo') || low.includes('niaje') || low.includes('vipi') || low.includes('shikamoo')) {
-    const reaction = getLatestNpcDecisionReaction(npc, story);
-    if (reaction && Math.random() < 0.45) return reaction;
     return npc.quickPrompts[0]?.reply || npc.greeting;
   }
   if (low.includes('asante') || low.includes('thanks') || low.includes('thank') || low.includes('bye') || low.includes('kwaheri')) {

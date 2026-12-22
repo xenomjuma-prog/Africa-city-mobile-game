@@ -89,9 +89,28 @@ export class AudioEngine {
   setVoiceDucking(active: boolean): void {
     if (this.voiceDucked === active) return;
     this.voiceDucked = active;
-    if (!this.ctx || !this.musicGain) return;
-    const scale = active ? 0.36 : 1.0;
-    this.musicGain.gain.setTargetAtTime(this.ambientVol * 0.24 * scale, this.ctx.currentTime, 0.14);
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const tc = active ? 0.1 : 0.28;
+    const musicScale = active ? 0.22 : 1.0;
+    const ambientScale = active ? 0.35 : 1.0;
+    const crowdScale = active ? 0.28 : 1.0;
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(this.ambientVol * 0.24 * musicScale, now, tc);
+    }
+    if (this.ambientGain) {
+      this.ambientGain.gain.setTargetAtTime(this.ambientVol * 0.14 * ambientScale, now, tc);
+    }
+    if (this.crowdGain) {
+      const indoorScale = this.crowdIndoors ? 0.28 : 1.0;
+      const baseCrowd = this.ambientVol * 0.18 * Math.max(0, Math.min(1, this.crowdIntensity)) * indoorScale;
+      const effectiveCrowdScale = this.crowdDucked ? Math.min(0.22, crowdScale) : crowdScale;
+      this.crowdGain.gain.setTargetAtTime(baseCrowd * effectiveCrowdScale, now, tc);
+    }
+    if (this.rainGain && this.isRaining) {
+      const rainBase = this.ambientVol * (this.crowdIndoors ? 0.055 : 0.145);
+      this.rainGain.gain.setTargetAtTime(rainBase * (active ? 0.4 : 1.0), now, tc);
+    }
   }
 
   unlock(): void {
@@ -403,10 +422,12 @@ export class AudioEngine {
     this.masterVol = settings.masterVolume;
     this.sfxVol = settings.sfxVolume;
     this.ambientVol = settings.ambientVolume;
+    const musicDuck = this.voiceDucked ? 0.22 : 1.0;
+    const ambDuck = this.voiceDucked ? 0.35 : 1.0;
     if (this.masterGain) this.masterGain.gain.value = this.masterVol;
     if (this.sfxGain) this.sfxGain.gain.value = this.sfxVol;
-    if (this.ambientGain) this.ambientGain.gain.value = this.ambientVol * 0.14;
-    if (this.musicGain) this.musicGain.gain.value = this.ambientVol * 0.24;
+    if (this.ambientGain) this.ambientGain.gain.value = this.ambientVol * 0.14 * ambDuck;
+    if (this.musicGain) this.musicGain.gain.value = this.ambientVol * 0.24 * musicDuck;
   }
 
   setDistrictAmbience(districtId: DistrictId): void {

@@ -91,34 +91,14 @@ export class ConversationDirector {
 
   /**
    * Player choices appear ONLY when a genuine narrative fork or strategic prompt applies;
-   * ordinary street or story dialogue continues automatically.
+   * reserved for canonical ECHOES OF MJI MKUU decisions once supplied.
    */
   getOptionalChoices(
-    profile: AFINPCPersonalityProfile,
-    context: AFIContextSnapshot,
-    topic: AFITopic,
-    intent: AFIIntent
+    _profile: AFINPCPersonalityProfile,
+    _context: AFIContextSnapshot,
+    _topic: AFITopic,
+    _intent: AFIIntent
   ): AFIChoiceOption[] | undefined {
-    if (
-      profile.npcId === 'victor' &&
-      context.missionId === 'chron_s1_04' &&
-      (intent === 'question' || topic === 'westlands_deal') &&
-      !context.story.decisions.dec_chron_s1
-    ) {
-      return [
-        {
-          id: 'probe_equity',
-          label: 'Ask about ownership shares',
-          playerText: 'What control do local operators keep under your Westlands terms?',
-        },
-        {
-          id: 'compare_malik_nadia',
-          label: 'Mention Malik & Nadia',
-          playerText: 'Malik and Nadia say the corridors belong with local operators.',
-        },
-      ];
-    }
-
     return undefined;
   }
 

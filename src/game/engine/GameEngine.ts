@@ -23,6 +23,12 @@ import { buildPublicSpaceProps, type PublicSpacePropsResult } from '../npc/Publi
 import { CollisionSystem } from '../physics/CollisionSystem';
 import { PlayerController } from '../player/PlayerController';
 import {
+  ACTIVE_CAMPAIGN_SHORT_TITLE,
+  ACTIVE_CAMPAIGN_SUBTITLE,
+  ACTIVE_CAMPAIGN_TITLE,
+  ACTIVE_ENDINGS,
+  ACTIVE_ENTRY_MISSION_ID,
+  ACTIVE_INTRO_CUTSCENE_ID,
   CUTSCENES,
   DECISIONS,
   ENDINGS,
@@ -308,6 +314,7 @@ export class GameEngine {
   private nearestServiceCache: NearbyInteraction | null = null;
   private lastObjectiveDist: number | null = null;
   private lastContextLost = false;
+  private unsubVoiceDucking: (() => void) | null = null;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -457,6 +464,9 @@ export class GameEngine {
     }
 
     this.bindEvents();
+    this.unsubVoiceDucking = VoiceService.subscribeSpeakingChange((speaking) => {
+      this.audio.setVoiceDucking(speaking);
+    });
     this.enqueueWarmupTasks();
     this.applySettings(this.settings);
     this.sampleSceneObjectCounts();
@@ -544,6 +554,7 @@ export class GameEngine {
       clearTimeout(this.frameId);
       this.frameId = 0;
     } else {
+      VoiceService.resumeFromBackground();
       this.loop.resetOnResume(performance.now());
       this.postPipeline.invalidateTemporalHistory();
       this.pauseRenderDirty = true;
@@ -1088,7 +1099,7 @@ export class GameEngine {
       if (opt) decisionBits.push(opt.outcomeTag);
     }
     const endingText = this.story.completedEndingId
-      ? `Completed ending: ${ENDINGS[this.story.completedEndingId].title}.`
+      ? `Completed ending: ${ENDINGS[this.story.completedEndingId]?.title ?? this.story.completedEndingId}.`
       : '';
     return [
       `Chapter ${ch.chapter} (${ch.title}).`,
@@ -1154,6 +1165,8 @@ export class GameEngine {
     }
 
     if (mode === 'dialogue' && npcId) {
+      this.audio.unlock();
+      VoiceService.unlock();
       const np =
         (this.activeInterior ? this.interiors.getNpcPosition(npcId) : null) ||
         this.npcs.getNpcPosition(npcId);
@@ -1494,9 +1507,7 @@ export class GameEngine {
   triggerServiceAction(service: NearbyInteraction): void {
     if (service.kind === 'housing') {
       this.audio.playChime('ui');
-      this.callbacks.onOpenHousing?.(
-        this.missions.getActiveObjective()?.id === 'chron_01_rent_home'
-      );
+      this.callbacks.onOpenHousing?.(false);
     } else if (service.kind === 'interior') {
       this.enterInterior(service.id as InteriorDoorInfo['id']);
     } else if (service.kind === 'exit_interior') {
@@ -1623,15 +1634,6 @@ export class GameEngine {
     if (this.activeInterior) {
       this.exitInterior(true);
     }
-    // Disembark vehicle gently if entering a character climax scene
-    if (cutsceneId === 'm15_finale_scene' && this.vehicles.activeVehicle) {
-      const exitSpot = this.vehicles.exitVehicle(this.collisions);
-      if (exitSpot) {
-        this.player.hiddenInCar = false;
-        this.player.ridingBike = false;
-        this.player.teleport(exitSpot.x, exitSpot.z, exitSpot.yaw, exitSpot.y);
-      }
-    }
 
     // Filter conditional shots against established story decisions
     const filteredShots = def.shots.filter((shot) => {
@@ -1640,12 +1642,8 @@ export class GameEngine {
     });
     const shots = filteredShots.length > 0 ? filteredShots : def.shots;
 
-    if (def.id !== 'chronicles_game_intro' && !this.story.seenCinematics.includes(def.id)) {
+    if (def.id !== ACTIVE_INTRO_CUTSCENE_ID && !this.story.seenCinematics.includes(def.id)) {
       this.story.seenCinematics.push(def.id);
-    }
-
-    if (def.id === 'm15_finale_scene') {
-      this.npcs.setFinaleStaging(true);
     }
 
     this.activeCinematic = {
@@ -1850,11 +1848,6 @@ export class GameEngine {
         this.xp += opt.xpDelta;
         this.level = 1 + Math.floor(this.xp / 250);
       }
-    } else if (!alreadyMadeSame && decisionId === 'dec_final') {
-      // Allow unlocking the alternate ending outfit when replaying the finale for another ending
-      if (opt.unlockOutfitId && !this.ownedOutfitIds.includes(opt.unlockOutfitId)) {
-        this.ownedOutfitIds.push(opt.unlockOutfitId);
-      }
     }
 
     if (opt.unlockOutfitId && !this.ownedOutfitIds.includes(opt.unlockOutfitId)) {
@@ -1902,7 +1895,7 @@ export class GameEngine {
   continueAfterDecision(): void {
     const ending = this.pendingEndingId;
     this.pendingEndingId = null;
-    if (ending) {
+    if (ending && ACTIVE_ENDINGS[ending]) {
       this.npcs.setFinaleStaging(false);
       const endingScene = buildEndingCutscene(ending);
       this.startCutscene(endingScene.id, endingScene);
@@ -1955,30 +1948,21 @@ export class GameEngine {
     this.cameraRig.snapBehind(targetPos, targetYaw, Boolean(this.activeInterior));
     this.postPipeline.invalidateTemporalHistory();
 
-    // Only after the opening cinematic finishes or is skipped, present Mission 01 in the playable scene
+    // Only after the opening cinematic finishes or is skipped, present the Echoes opening card
     const activeM = this.missions.getActiveMission();
-    if (finished?.id === 'chronicles_game_intro' && activeM?.id === 'chron_s1_01') {
+    if (finished?.id === ACTIVE_INTRO_CUTSCENE_ID && activeM?.id === ACTIVE_ENTRY_MISSION_ID) {
       const activeObj = this.missions.getActiveObjective() || activeM.objectives[0];
       const objLabel = activeObj
         ? getObjectiveDisplayLabel(activeObj, this.story.decisions)
-        : 'Find & rent affordable accommodation';
+        : 'Explore Central Grand Station & Mji Mkuu';
       this.audio.playChime('ui');
       this.callbacks.onTitleCard({
         id: `start_${activeM.id}_${Date.now()}`,
-        kicker: 'THE MJI MKUU CHRONICLES · SEASON 1: A NEW BEGINNING',
-        title: 'MISSION 01 — RETURN TO MJI MKUU',
+        kicker: ACTIVE_CAMPAIGN_TITLE,
+        title: `${ACTIVE_CAMPAIGN_SHORT_TITLE.toUpperCase()} — ${ACTIVE_CAMPAIGN_SUBTITLE.toUpperCase()}`,
         subtitle: `Objective: ${objLabel}.`,
         tone: 'start',
       });
-      if (!this.housing.rentedHomeId) {
-        if (this.housingPromptTimerId !== null) window.clearTimeout(this.housingPromptTimerId);
-        this.housingPromptTimerId = window.setTimeout(() => {
-          this.housingPromptTimerId = null;
-          if (!this.disposed && this.mode === 'playing' && !this.housing.rentedHomeId) {
-            this.callbacks.onOpenHousing?.(true);
-          }
-        }, 1250);
-      }
     }
 
     this.triggerAutoSave();
@@ -1988,9 +1972,7 @@ export class GameEngine {
   // --- Housing Finder & Rental Progression ---
   openHousingFinder(): void {
     this.audio.playChime('ui');
-    this.callbacks.onOpenHousing?.(
-      this.missions.getActiveObjective()?.id === 'chron_01_rent_home'
-    );
+    this.callbacks.onOpenHousing?.(false);
   }
 
   inspectHousingProperty(propertyId: string): void {
@@ -2070,74 +2052,26 @@ export class GameEngine {
     this.enterInterior(prop.interiorId);
   }
 
-  // --- Central Station Café Indoor Conversation with Malik ---
+  // --- Central Station Café Indoor Scene Infrastructure (no legacy mission gating) ---
   private isChroniclesPreCafeActive(): boolean {
-    if (this.story.storyFlags?.malikCafeSceneCompleted) return false;
-    const activeMission = this.missions.getActiveMission();
-    if (!activeMission || !activeMission.id.startsWith('chron_')) return false;
-    const hasAdvancedBeyondS1_02 =
-      this.missions.completedMissionIds.includes('chron_s1_02') ||
-      this.missions.completedMissionIds.includes('chron_s1_03') ||
-      this.missions.completedMissionIds.includes('chron_s1_04') ||
-      this.missions.completedMissionIds.includes('chron_s1_05');
-    return !hasAdvancedBeyondS1_02;
+    return false;
   }
 
   shouldRedirectMalikToCafe(): boolean {
-    return !this.activeInterior && this.isChroniclesPreCafeActive();
+    return false;
   }
 
   private syncMalikOutdoorGuideState(): void {
-    if (!this.isChroniclesPreCafeActive()) {
-      this.npcs.setMalikCafeGuideState('normal');
-      return;
-    }
-    const objId = this.missions.getActiveObjective()?.id;
-    if (this.activeInterior?.id === 'station_cafe') {
-      this.npcs.setMalikCafeGuideState('inside_cafe', { x: 48.6, z: 112.0 });
-    } else if (objId === 'chron_01_station_cafe') {
-      this.npcs.setMalikCafeGuideState('walk_to_door', { x: 48.6, z: 112.0 });
-    } else {
-      this.npcs.setMalikCafeGuideState('normal');
-    }
+    this.npcs.setMalikCafeGuideState('normal');
   }
 
   triggerMalikCafeCue(): void {
-    const objId = this.missions.getActiveObjective()?.id;
     this.audio.playChime('ui');
-    if (objId === 'chron_01_rent_home') {
-      this.toast(
-        'Find Accommodation First',
-        'Rent a starter place in Kilimani, then join Malik inside Central Station Café.',
-        'gold'
-      );
-    } else if (objId === 'chron_01_visit_home') {
-      this.toast(
-        'Visit Your New Home',
-        'Step inside your rented apartment first, then meet Malik at Central Station Café.',
-        'gold'
-      );
-    } else if (objId === 'chron_01_meet_malik') {
-      this.missions.notifyTalkedToNpc(
-        'malik',
-        (obj) => this.handleObjectiveComplete(obj),
-        (m) => this.handleMissionComplete(m),
-        this.story.decisions
-      );
-      this.syncMalikOutdoorGuideState();
-      this.toast(
-        'Malik · Station Concourse',
-        '“Karibu, Juma! Follow me inside Central Station Café — doorway is just beside the plaza.”',
-        'gold'
-      );
-    } else {
-      this.syncMalikOutdoorGuideState();
-      this.toast(
-        'Enter Central Station Café',
-        'Step through the Central Station Café entrance doors to sit down with Malik inside.',
-        'gold'
-      );
-    }
+    this.toast(
+      'Central Station Café',
+      'Step through the Central Station Café entrance doors to visit inside.',
+      'gold'
+    );
     this.emitHud();
   }
 
@@ -2642,10 +2576,10 @@ export class GameEngine {
   }
 
   replayIntroMovie(): void {
-    this.startCutscene('chronicles_game_intro');
+    this.startCutscene(ACTIVE_INTRO_CUTSCENE_ID);
   }
 
-  startChroniclesCampaign(): void {
+  startEchoesCampaign(): void {
     this.malikCafeApproach = null;
     this.pendingStartMalikInside = false;
     if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
@@ -2662,31 +2596,34 @@ export class GameEngine {
       this.ownedNganyaMusicOn = false;
       this.audio.setNganyaMusic(false);
     }
-    if (!this.missions.completedMissionIds.includes('chron_s1_01')) {
-      this.story.storyFlags = {
-        ...(this.story.storyFlags || {}),
-        malikCafeSceneCompleted: false,
-      };
-    }
-    this.selectMission('chron_s1_01', true);
+    this.story.storyFlags = {
+      ...(this.story.storyFlags || {}),
+      activeCampaignId: 'echoes_of_mji_mkuu',
+    };
+    this.selectMission(ACTIVE_ENTRY_MISSION_ID, true);
     this.syncMalikOutdoorGuideState();
     this.player.teleport(52, 104, Math.PI * 0.25, 0.14);
-    this.dayNight.setTime(6.5);
+    this.dayNight.setTime(6.8);
     this.streamedDistricts = [
       ...this.city.expansion.updateStreaming(52, 104, this.effectiveQuality, 0, this.viewDistanceScale),
     ];
-    this.startCutscene('chronicles_game_intro');
+    this.startCutscene(ACTIVE_INTRO_CUTSCENE_ID);
   }
 
   replayFinaleForEnding(): void {
-    this.player.teleport(-16, -12, Math.PI * 0.85);
-    this.startCutscene('m15_finale_scene');
+    this.player.teleport(52, 104, Math.PI * 0.25, 0.14);
+    this.startCutscene(ACTIVE_INTRO_CUTSCENE_ID);
+    this.toast(
+      ACTIVE_CAMPAIGN_SHORT_TITLE,
+      'Finale scenes are awaiting the full supplied story bible.',
+      'info'
+    );
   }
 
   exitCreditsToFreeRoam(): void {
     this.audio.setMusicMood('none');
     this.setMode('playing');
-    this.toast('Free Roam Unlocked', 'Continue exploring all 6 districts or replay the finale anytime.', 'gold');
+    this.toast('Free Roam Unlocked', 'Continue exploring all 10 districts of Mji Mkuu.', 'gold');
   }
 
   private emitCinematic(): void {
@@ -2745,13 +2682,11 @@ export class GameEngine {
     if (!silent) {
       this.audio.playChime('ui');
       const nextObj = this.missions.getActiveObjective() || m.objectives[0];
-      const isMission01 = m.id === 'chron_s1_01';
+      const isEchoesEntry = m.id === ACTIVE_ENTRY_MISSION_ID;
       this.callbacks.onTitleCard({
         id: `start_${m.id}_${Date.now()}`,
-        kicker: isMission01
-          ? 'THE MJI MKUU CHRONICLES · SEASON 1: A NEW BEGINNING'
-          : `${m.code} · Chapter ${m.chapter}`,
-        title: isMission01 ? 'MISSION 01 — RETURN TO MJI MKUU' : m.title,
+        kicker: isEchoesEntry ? ACTIVE_CAMPAIGN_TITLE : `${m.code} · Chapter ${m.chapter}`,
+        title: m.title,
         subtitle: nextObj
           ? `Objective: ${getObjectiveDisplayLabel(nextObj, this.story.decisions)}.`
           : m.summary,
@@ -3185,7 +3120,7 @@ export class GameEngine {
 
     this.dayNight.setTime(data.timeOfDayHours ?? 9.8);
     this.missions.loadState(
-      data.activeMissionId || 'chron_s1_01',
+      data.activeMissionId || ACTIVE_ENTRY_MISSION_ID,
       data.completedMissionIds || [],
       data.missionProgress || {},
       this.story.decisions,
@@ -3196,16 +3131,6 @@ export class GameEngine {
       }
     );
     this.syncMalikOutdoorGuideState();
-    if (this.housing.rentedHomeId) {
-      const rentedProp = getHousingById(this.housing.rentedHomeId);
-      if (rentedProp) {
-        const s1 = this.missions.missions.find((m) => m.id === 'chron_s1_01');
-        const visitObj = s1?.objectives.find((o) => o.id === 'chron_01_visit_home');
-        if (visitObj) {
-          visitObj.targetPos = { x: rentedProp.doorPos.x, z: rentedProp.doorPos.z };
-        }
-      }
-    }
     this.applySettings({ ...DEFAULT_SETTINGS, ...(data.settings || {}) });
     this.city.expansion.streaming.resetVelocity(safeSpawn.x, safeSpawn.z);
     this.streamedDistricts = [
@@ -4430,6 +4355,8 @@ export class GameEngine {
       if (w.__africaCityEngine === this) delete w.__africaCityEngine;
     }
 
+    this.unsubVoiceDucking?.();
+    this.unsubVoiceDucking = null;
     VoiceService.stop();
     this.audio.dispose();
     this.interiors.dispose();

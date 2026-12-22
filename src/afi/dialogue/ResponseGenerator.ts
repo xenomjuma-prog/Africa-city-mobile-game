@@ -49,30 +49,30 @@ function buildTopicResponse(req: AFIProviderRequest): string | null {
   if (topic === 'father_records') {
     if (profile.npcId === 'malik') {
       return pickByLanguage(language, {
-        en: 'Your late father never walked out on the drivers’ co-op the way the rumors said. Those old highland route receipts still carry weight — talk to Nadia in Westgate next.',
-        sw: 'Marehemu baba yako hakuwahi kuwasaliti madereva kama uvumi ulivyosema. Risiti za zamani bado zina uzito — ongea na Nadia kule Westgate.',
-        sheng: 'Mzae wako hakuachilia co-op vile watu walisema. Hizo receipts za zamani ziko na uzito — enda Westgate uongee na Nadia.',
+        en: 'Mji Mkuu remembers the people who built it honestly. Stay sharp on the avenues and keep your eyes open, Juma.',
+        sw: 'Mji Mkuu inawakumbuka watu walioijenga kwa uaminifu. Kuwa makini barabarani na uendelee kufuatilia ukweli, Juma.',
+        sheng: 'Hii city haikusahau watu wake wa ukweli. Kaa chonjo barabarani, Juma.',
       });
     }
     if (profile.npcId === 'nadia') {
       return pickByLanguage(language, {
-        en: 'Your father wrote a reciprocal equity clause tying highland transport cooperatives to municipal leases. Once verified cleanly, corporate towers cannot sweep it aside.',
-        sw: 'Baba yako aliweka kifungu imara cha usawa kati ya vyama vya usafiri na ardhi ya jiji. Tukithibitisha nakala zake, hakuna mwekezaji atakayeipuuza.',
-        sheng: 'Agreement ya baba yako iko na clause kali sana kuhusu rights za co-op — ikithibitishwa kisheria, mambo inabadilika.',
+        en: 'Old records in Westgate and Upper Hill always hide more than the surface shows. Document everything carefully.',
+        sw: 'Nyaraka za zamani hapa Westgate na Upper Hill mara nyingi zina siri kubwa. Hifadhi kila ushahidi kwa makini.',
+        sheng: 'Papers za zamani huku Westgate ziko na mambo mengi. Weka records zako safi.',
       });
     }
     if (profile.npcId === 'mama_zawadi') {
       return pickByLanguage(language, {
-        en: 'I stood beside your father when he defended our market leases years ago, mwanangu. He kept every ledger neatly because he refused to let ordinary families be erased.',
-        sw: 'Nilisimama na baba yako alipokuwa akitetea vibali vya soko letu, mwanangu. Aliandika kila kumbukumbu kwa umakini kwa ajili ya watu wa kawaida.',
-        sheng: 'Nilikuwa na baba yako Soko Market akitetea mabanda yetu — hakuwa mtu wa kuuza watu wake.',
+        en: 'This market has stood for generations, mwanangu. Keep listening to the elders — the city speaks if you pay attention.',
+        sw: 'Soko hili limesimama kwa vizazi vingi, mwanangu. Endelea kuwasikiliza wazee — jiji lina mengi ya kusema.',
+        sheng: 'Hii soko imekuwa hapa miaka mingi, mwanangu. Sikiza wazee, wako na hekima.',
       });
     }
     if (profile.npcId === 'kito') {
       return pickByLanguage(language, {
-        en: 'I still remember your dad talking under the jacarandas about building something honest back in the city. Glad you came back to pick up that thread, bro.',
-        sw: 'Bado nakumbuka baba yako akizungumza chini ya miti ya jakaranda kuhusu kujenga biashara ya heshima mjini.',
-        sheng: 'Nakumbuka mzae wako akitupigia stori chini ya majacaranda. Poa sana umerudi kumalizia kazi yake, bro.',
+        en: 'Good to have you back in Mji Mkuu, bro. Whatever brought you home, we’ll figure it out one street at a time.',
+        sw: 'Ni furaha kukuona umerudi Mji Mkuu, ndugu yangu. Tutashirikiana hatua kwa hatua.',
+        sheng: 'Poa sana umerudi Mji Mkuu, bro. Tutashughulika hatua kwa hatua.',
       });
     }
   }

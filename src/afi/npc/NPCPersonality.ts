@@ -34,12 +34,9 @@ const CORE_CAST_PROFILES: Record<string, Partial<AFINPCPersonalityProfile>> = {
     },
     knowledgeBoundaries: {
       maxChapterVisible: 4,
-      requiresCompletedMissionForSecrets: {
-        westgate_equity_clause: ['chron_s1_02'],
-        westlands_deeds: ['chron_s1_03'],
-      },
-      blockedSpoilerTopics: ['season 2', 'chron_s2'],
-      restrictedKnowledgeNote: 'Only speaks from direct experience across completed missions.',
+      requiresCompletedMissionForSecrets: {},
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
+      restrictedKnowledgeNote: 'Only speaks from direct experience across completed episodes.',
     },
     greeting: 'Good to catch up. Plenty happening across Mji Mkuu right now.',
     quickPrompts: [],
@@ -65,12 +62,9 @@ const CORE_CAST_PROFILES: Record<string, Partial<AFINPCPersonalityProfile>> = {
     },
     knowledgeBoundaries: {
       maxChapterVisible: 1,
-      requiresCompletedMissionForSecrets: {
-        father_records: ['chron_s1_01'],
-        westlands_deeds: ['chron_s1_03'],
-      },
-      blockedSpoilerTopics: ['nadia private audit', 'victor final deal', 'season 2', 'jacaranda ending'],
-      restrictedKnowledgeNote: 'Knows matatu routes and station rumors, plus holds Juma’s father’s route receipts until the Station Café sit-down.',
+      requiresCompletedMissionForSecrets: {},
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
+      restrictedKnowledgeNote: 'Knows matatu routes and station life across Mji Mkuu.',
     },
   },
   nadia: {
@@ -93,12 +87,9 @@ const CORE_CAST_PROFILES: Record<string, Partial<AFINPCPersonalityProfile>> = {
     },
     knowledgeBoundaries: {
       maxChapterVisible: 1,
-      requiresCompletedMissionForSecrets: {
-        equity_clause: ['chron_s1_02'],
-        westlands_dispute: ['chron_s1_03'],
-      },
-      blockedSpoilerTopics: ['victor final deal', 'season 2', 'ending_people', 'ending_empire'],
-      restrictedKnowledgeNote: 'Does not divulge Westlands zoning anomalies until Juma completes Station Café briefing and inspects Kibo Tower.',
+      requiresCompletedMissionForSecrets: {},
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
+      restrictedKnowledgeNote: 'Speaks about Westgate finance and commercial life without revealing unreleased story spoilers.',
     },
   },
   amina: {
@@ -121,11 +112,9 @@ const CORE_CAST_PROFILES: Record<string, Partial<AFINPCPersonalityProfile>> = {
     },
     knowledgeBoundaries: {
       maxChapterVisible: 2,
-      requiresCompletedMissionForSecrets: {
-        westlands_deeds: ['chron_s1_02'],
-      },
-      blockedSpoilerTopics: ['season 2', 'chron_s2', 'victor final deal'],
-      restrictedKnowledgeNote: 'Shares Westlands deed clues only after Juma finishes Nadia’s Westgate review.',
+      requiresCompletedMissionForSecrets: {},
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
+      restrictedKnowledgeNote: 'Speaks warmly about dining, community life, and Mji Mkuu neighborhoods.',
     },
   },
   victor: {
@@ -148,11 +137,9 @@ const CORE_CAST_PROFILES: Record<string, Partial<AFINPCPersonalityProfile>> = {
     },
     knowledgeBoundaries: {
       maxChapterVisible: 1,
-      requiresCompletedMissionForSecrets: {
-        tower_terms: ['chron_s1_03'],
-      },
-      blockedSpoilerTopics: ['season 2', 'jacaranda ending', 'omar cedar chest'],
-      restrictedKnowledgeNote: 'Keeps full Westlands equity covenants close until Season 1 Mission 4 proposal.',
+      requiresCompletedMissionForSecrets: {},
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
+      restrictedKnowledgeNote: 'Speaks about property development and Upper Hill without revealing unreleased story spoilers.',
     },
   },
   kito: {
@@ -199,11 +186,9 @@ const CORE_CAST_PROFILES: Record<string, Partial<AFINPCPersonalityProfile>> = {
     },
     knowledgeBoundaries: {
       maxChapterVisible: 2,
-      requiresCompletedMissionForSecrets: {
-        father_ledger_details: ['chron_s1_01'],
-      },
-      blockedSpoilerTopics: ['season 2', 'ending_empire', 'kibo offshore'],
-      restrictedKnowledgeNote: 'Remembers Juma’s father defending Soko leases; never speculates on Season 2 plots.',
+      requiresCompletedMissionForSecrets: {},
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
+      restrictedKnowledgeNote: 'Speaks about Soko Market history and community life without speculating on unreleased plot points.',
     },
   },
 };
@@ -282,7 +267,7 @@ function buildStoryPersonality(npc: NpcProfile): AFINPCPersonalityProfile {
     knowledgeBoundaries: custom?.knowledgeBoundaries || {
       maxChapterVisible: 2,
       requiresCompletedMissionForSecrets: {},
-      blockedSpoilerTopics: ['season 2', 'chron_s2'],
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
       restrictedKnowledgeNote: 'Only comments on local district life and events Juma has completed.',
     },
     hasShop: npc.hasShop,
@@ -358,10 +343,9 @@ function buildAmbientPersonality(amb: AmbientNpcProfile): AFINPCPersonalityProfi
       maxChapterVisible: 1,
       requiresCompletedMissionForSecrets: {},
       blockedSpoilerTopics: [
-        'juma father records',
-        'westgate audit',
-        'jacaranda ledger',
-        'victor deal',
+        'echo stones',
+        'erased third family',
+        'mji accord',
         'season 2',
       ],
       restrictedKnowledgeNote: 'Ordinary Mji Mkuu citizen: knows district life, transit, rent, and weather — never private story secrets.',
@@ -428,7 +412,7 @@ function buildSpecialistPersonality(spec: IndoorSpecialistProfile): AFINPCPerson
     knowledgeBoundaries: {
       maxChapterVisible: 2,
       requiresCompletedMissionForSecrets: {},
-      blockedSpoilerTopics: ['season 2', 'chron_s2', 'ending_empire'],
+      blockedSpoilerTopics: ['echo stones', 'erased third family', 'mji accord', 'season 2'],
       restrictedKnowledgeNote: 'Shares domain expertise, local news, and practical guidance relevant to this building.',
     },
     greeting: spec.greeting,

@@ -291,7 +291,8 @@ function encodeFloat32ToWav(samples: Float32Array, sampleRate: number): ArrayBuf
 
   let offset = 44;
   for (let i = 0; i < numSamples; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
+    const raw = Number.isFinite(samples[i]) ? samples[i] : 0;
+    const s = Math.max(-1, Math.min(1, raw));
     view.setInt16(offset, s < 0 ? (s * 0x8000) | 0 : (s * 0x7fff) | 0, true);
     offset += 2;
   }

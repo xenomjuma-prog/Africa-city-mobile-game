@@ -1,13 +1,20 @@
-import { decodeAudioForPlayback } from '../afi/voice/AudioBufferDecoder';
+import {
+  analyzeAudioBufferLevel,
+  computeSpeechNormalizationGain,
+  decodeAudioForPlayback,
+  normalizePcm16WavBytes,
+} from '../afi/voice/AudioBufferDecoder';
 import { BrowserSpeechProvider } from '../afi/voice/BrowserSpeechProvider';
 import { resolveCharacterVoiceProfile } from '../afi/voice/VoiceProfiles';
 import type {
   VoiceAudioContextState,
   VoiceDiagnosticsSnapshot,
   VoiceErrorCode,
+  VoicePlaybackBackend,
   VoicePlaybackMode,
   VoicePlaybackResult,
   VoiceProviderKind,
+  VoiceSignalStatus,
   VoiceSpeakMeta,
   VoiceSpeakRequest,
 } from '../afi/voice/VoiceTypes';
@@ -73,20 +80,26 @@ class VoiceServiceImpl {
   private activeSource: AudioBufferSourceNode | null = null;
   private activeAudioEl: HTMLAudioElement | null = null;
   private activeObjectUrl: string | null = null;
-  private activePlaybackType: 'none' | 'webaudio' | 'htmlaudio' | 'browser-tts' | 'cadence' = 'none';
+  private activePlaybackType: VoicePlaybackBackend = 'none';
   private activeAudioBuffer: AudioBuffer | null = null;
   private activeStartOffsetSec = 0;
   private activeStartedAtCtxTime = 0;
   private activeExpectedSeq = 0;
+  private activeNormGain = 1.0;
+  private activeCompletionWatchdog: number | null = null;
 
+  private normGainNode: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private analyser: AnalyserNode | null = null;
   private gainNode: GainNode | null = null;
   private freqData: Uint8Array<ArrayBuffer> | null = null;
+  private silentKickPlayed = false;
   private cadenceTimer = 0;
   private cadenceDuration = 0;
   private isPlayingAudio = false;
   private isPaused = false;
   private onSpeakingChange: ((speaking: boolean) => void) | null = null;
+  private speakingListeners = new Set<(speaking: boolean) => void>();
   private volume = 0.95;
   private requestSeq = 0;
   private quotaCooldownUntilMs = 0;
@@ -126,11 +139,43 @@ class VoiceServiceImpl {
     lastSpokenFormat: null,
     lastAudioDurationMs: null,
     queueLength: 0,
+    playbackBackend: 'none',
+    effectiveGain: 0.96,
+    normalizationGain: 1.0,
+    audioPeakDb: null,
+    audioRmsDb: null,
+    speechSignalStatus: 'none',
+    playbackFailureReason: null,
   };
 
   constructor() {
     this.bindGestureUnlockListeners();
     this.refreshInventoryDiagnostics();
+  }
+
+  private computeEffectiveUserGain(): number {
+    if (this.volume <= 0.01) return 0;
+    // Gentle perceptual curve keeps default (0.75 * 0.95 = 0.71) clearly audible (~0.78)
+    // without exceeding 1.0 or distorting when combined with RMS normalization & limiter.
+    return Math.round(Math.min(1.0, Math.pow(this.volume, 0.72)) * 1000) / 1000;
+  }
+
+  private notifySpeakingChange(speaking: boolean): void {
+    this.onSpeakingChange?.(speaking);
+    for (const cb of this.speakingListeners) {
+      try {
+        cb(speaking);
+      } catch {
+        // never break playback chain on listener error
+      }
+    }
+  }
+
+  subscribeSpeakingChange(cb: (speaking: boolean) => void): () => void {
+    this.speakingListeners.add(cb);
+    return () => {
+      this.speakingListeners.delete(cb);
+    };
   }
 
   private bindGestureUnlockListeners(): void {
@@ -141,6 +186,8 @@ class VoiceServiceImpl {
     };
     window.addEventListener('pointerdown', onGesture, { passive: true });
     window.addEventListener('touchstart', onGesture, { passive: true });
+    window.addEventListener('touchend', onGesture, { passive: true });
+    window.addEventListener('click', onGesture, { passive: true });
     window.addEventListener('keydown', onGesture, { passive: true });
   }
 
@@ -221,26 +268,59 @@ class VoiceServiceImpl {
     }
   }
 
+  private isContextRecoverable(state: string): boolean {
+    return state === 'suspended' || state === 'interrupted';
+  }
+
   unlock(): void {
     const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
+    if (!ctx) {
+      this.emitDiagnostics();
+      return;
+    }
+    const kickSilentBuffer = () => {
+      if (this.silentKickPlayed) return;
+      try {
+        const silent = ctx.createBuffer(1, 1, Math.max(22050, ctx.sampleRate));
+        const src = ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(ctx.destination);
+        src.start(0);
+        this.silentKickPlayed = true;
+      } catch {
+        // ignore if hardware not yet unlocked
+      }
+    };
+
+    if (this.isContextRecoverable(ctx.state)) {
       void ctx
         .resume()
         .then(() => {
+          kickSilentBuffer();
           this.emitDiagnostics();
         })
         .catch(() => {
           this.emitDiagnostics();
         });
+    } else if (ctx.state === 'running') {
+      kickSilentBuffer();
+      this.emitDiagnostics();
     } else {
       this.emitDiagnostics();
     }
   }
 
+  /** Called when the PWA returns to foreground (e.g. after a call, notification, or app switch). */
+  resumeFromBackground(): void {
+    this.unlock();
+  }
+
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
-    if (this.gainNode) this.gainNode.gain.value = this.volume;
-    if (this.activeAudioEl) this.activeAudioEl.volume = this.volume;
+    const effective = this.computeEffectiveUserGain();
+    if (this.gainNode) this.gainNode.gain.value = effective;
+    if (this.activeAudioEl) this.activeAudioEl.volume = effective;
+    this.emitDiagnostics({ effectiveGain: effective });
   }
 
   setOnSpeakingChange(cb: ((speaking: boolean) => void) | null): void {
@@ -258,10 +338,19 @@ class VoiceServiceImpl {
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (this.audioCtx) {
-      if (this.audioCtx.state === 'suspended') {
-        void this.audioCtx.resume().catch(() => {});
+      if (this.audioCtx.state === 'closed') {
+        this.audioCtx = null;
+        this.normGainNode = null;
+        this.analyser = null;
+        this.compressor = null;
+        this.gainNode = null;
+        this.silentKickPlayed = false;
+      } else {
+        if (this.isContextRecoverable(this.audioCtx.state)) {
+          void this.audioCtx.resume().catch(() => {});
+        }
+        return this.audioCtx;
       }
-      return this.audioCtx;
     }
     try {
       const Ctx =
@@ -269,26 +358,52 @@ class VoiceServiceImpl {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
       this.audioCtx = new Ctx();
+      // Processing chain: src -> normGainNode -> analyser -> gentle compressor/limiter -> gainNode -> destination
+      this.normGainNode = this.audioCtx.createGain();
+      this.normGainNode.gain.value = 1.0;
+
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 256;
       this.freqData = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
+
+      this.compressor = this.audioCtx.createDynamicsCompressor();
+      this.compressor.threshold.value = -6;
+      this.compressor.knee.value = 12;
+      this.compressor.ratio.value = 4;
+      this.compressor.attack.value = 0.004;
+      this.compressor.release.value = 0.09;
+
       this.gainNode = this.audioCtx.createGain();
-      this.gainNode.gain.value = this.volume;
-      this.analyser.connect(this.gainNode);
+      this.gainNode.gain.value = this.computeEffectiveUserGain();
+
+      this.normGainNode.connect(this.analyser);
+      this.analyser.connect(this.compressor);
+      this.compressor.connect(this.gainNode);
       this.gainNode.connect(this.audioCtx.destination);
+
       this.audioCtx.onstatechange = () => {
         this.emitDiagnostics();
       };
       return this.audioCtx;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AudioContext initialization failed.';
       this.emitDiagnostics({
-        lastError: err instanceof Error ? err.message : 'AudioContext initialization failed.',
+        lastError: msg,
+        playbackFailureReason: msg,
       });
       return null;
     }
   }
 
+  private clearCompletionWatchdog(): void {
+    if (this.activeCompletionWatchdog !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.activeCompletionWatchdog);
+      this.activeCompletionWatchdog = null;
+    }
+  }
+
   private releaseActiveAudioResources(): void {
+    this.clearCompletionWatchdog();
     if (this.activeSource) {
       try {
         this.activeSource.onended = null;
@@ -338,9 +453,10 @@ class VoiceServiceImpl {
     this.isPaused = false;
     this.cadenceDuration = 0;
     this.cadenceTimer = 0;
-    this.onSpeakingChange?.(false);
+    this.notifySpeakingChange(false);
     this.emitDiagnostics({
       playbackStatus: this.diagnostics.playbackStatus === 'error' ? 'error' : 'idle',
+      playbackBackend: 'none',
       queueLength: 0,
     });
     AVEDiagnostics.update({
@@ -372,7 +488,8 @@ class VoiceServiceImpl {
       BrowserSpeechProvider.pause();
     }
 
-    this.onSpeakingChange?.(false);
+    this.clearCompletionWatchdog();
+    this.notifySpeakingChange(false);
     this.emitDiagnostics({ playbackStatus: 'paused' });
     AVEDiagnostics.update({ audioPlaybackStatus: 'paused' });
   }
@@ -381,28 +498,46 @@ class VoiceServiceImpl {
     if (!this.isPaused) return;
     this.isPaused = false;
 
-    if (this.activePlaybackType === 'webaudio' && this.audioCtx && this.analyser && this.activeAudioBuffer) {
-      if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
-      const remaining = Math.max(0.05, this.activeAudioBuffer.duration - this.activeStartOffsetSec);
-      const src = this.audioCtx.createBufferSource();
-      src.buffer = this.activeAudioBuffer;
-      src.connect(this.analyser);
-      const seq = this.activeExpectedSeq;
-      this.activeSource = src;
-      this.activeStartedAtCtxTime = this.audioCtx.currentTime;
-      src.onended = () => {
-        if (this.activeSource === src && seq === this.requestSeq) {
-          this.handlePlaybackFinished();
+    const targetNode = this.normGainNode || this.analyser;
+    if (this.activePlaybackType === 'webaudio' && this.audioCtx && targetNode && this.activeAudioBuffer) {
+      const startResumedSource = () => {
+        if (!this.audioCtx || !this.activeAudioBuffer || this.isPaused) return;
+        const remaining = Math.max(0.05, this.activeAudioBuffer.duration - this.activeStartOffsetSec);
+        const src = this.audioCtx.createBufferSource();
+        src.buffer = this.activeAudioBuffer;
+        if (this.normGainNode) this.normGainNode.gain.value = this.activeNormGain;
+        src.connect(targetNode);
+        const seq = this.activeExpectedSeq;
+        this.activeSource = src;
+        this.activeStartedAtCtxTime = this.audioCtx.currentTime;
+        src.onended = () => {
+          if (this.activeSource === src && seq === this.requestSeq) {
+            this.handlePlaybackFinished();
+          }
+        };
+        src.start(0, this.activeStartOffsetSec, remaining);
+        this.clearCompletionWatchdog();
+        if (typeof window !== 'undefined') {
+          this.activeCompletionWatchdog = window.setTimeout(() => {
+            if (this.activeSource === src && seq === this.requestSeq && !this.isPaused) {
+              this.handlePlaybackFinished();
+            }
+          }, Math.round(remaining * 1000) + 1400);
         }
       };
-      src.start(0, this.activeStartOffsetSec, remaining);
+
+      if (this.isContextRecoverable(this.audioCtx.state)) {
+        void this.audioCtx.resume().then(startResumedSource).catch(startResumedSource);
+      } else {
+        startResumedSource();
+      }
     } else if (this.activePlaybackType === 'htmlaudio' && this.activeAudioEl) {
       void this.activeAudioEl.play().catch(() => {});
     } else if (this.activePlaybackType === 'browser-tts') {
       BrowserSpeechProvider.resume();
     }
 
-    this.onSpeakingChange?.(true);
+    this.notifySpeakingChange(true);
     this.emitDiagnostics({ playbackStatus: 'playing' });
     AVEDiagnostics.update({ audioPlaybackStatus: 'playing' });
   }
@@ -411,8 +546,8 @@ class VoiceServiceImpl {
     this.releaseActiveAudioResources();
     this.isPlayingAudio = false;
     this.isPaused = false;
-    this.onSpeakingChange?.(false);
-    this.emitDiagnostics({ playbackStatus: 'completed' });
+    this.notifySpeakingChange(false);
+    this.emitDiagnostics({ playbackStatus: 'completed', playbackBackend: 'none' });
     AVEDiagnostics.update({ audioPlaybackStatus: 'completed' });
   }
 
@@ -424,9 +559,10 @@ class VoiceServiceImpl {
     this.cadenceDuration = Math.min(7.5, Math.max(1.2, words * 0.28));
     this.cadenceTimer = 0;
     this.activePlaybackType = 'cadence';
-    this.onSpeakingChange?.(true);
+    this.notifySpeakingChange(true);
     this.emitDiagnostics({
       activeProvider: 'subtitle-fallback',
+      playbackBackend: 'cadence',
       playbackStatus: 'completed',
     });
     AVEDiagnostics.update({
@@ -465,7 +601,7 @@ class VoiceServiceImpl {
       if (this.cadenceTimer >= this.cadenceDuration) {
         this.cadenceDuration = 0;
         this.activePlaybackType = 'none';
-        this.onSpeakingChange?.(false);
+        this.notifySpeakingChange(false);
         return 0;
       }
       const syll =
@@ -483,50 +619,138 @@ class VoiceServiceImpl {
     sampleRate = 24000,
     channels = 1,
     onCompleted?: () => void
-  ): Promise<{ ok: boolean; durationMs: number; formatNote: string; error?: string }> {
+  ): Promise<{
+    ok: boolean;
+    durationMs: number;
+    formatNote: string;
+    playbackBackend: VoicePlaybackBackend;
+    effectiveGain: number;
+    normalizationGain: number;
+    peakDb: number | null;
+    rmsDb: number | null;
+    signalStatus: VoiceSignalStatus;
+    error?: string;
+  }> {
+    const effectiveUserGain = this.computeEffectiveUserGain();
     const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
+    if (ctx && this.isContextRecoverable(ctx.state)) {
       try {
         await Promise.race([
           ctx.resume(),
-          new Promise<void>((r) => window.setTimeout(r, 250)),
+          new Promise<void>((r) => window.setTimeout(r, 450)),
         ]);
       } catch {
-        // continue; HTMLAudio fallback will still try if AudioContext stays suspended
+        // continue; HTMLAudio fallback will still try if AudioContext stays suspended/interrupted
       }
     }
 
-    this.emitDiagnostics({ decodingStatus: 'decoding' });
+    this.emitDiagnostics({
+      decodingStatus: 'decoding',
+      effectiveGain: effectiveUserGain,
+      playbackFailureReason: null,
+    });
 
     let decoded;
     try {
       decoded = await decodeAudioForPlayback(ctx, base64Audio, mimeType, sampleRate, channels);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Audio decoding failed.';
-      this.emitDiagnostics({ decodingStatus: 'error', lastError: msg });
-      return { ok: false, durationMs: 0, formatNote: 'decode-error', error: msg };
+      this.emitDiagnostics({
+        decodingStatus: 'error',
+        lastError: msg,
+        playbackFailureReason: msg,
+        speechSignalStatus: 'none',
+      });
+      return {
+        ok: false,
+        durationMs: 0,
+        formatNote: 'decode-error',
+        playbackBackend: 'none',
+        effectiveGain: effectiveUserGain,
+        normalizationGain: 1.0,
+        peakDb: null,
+        rmsDb: null,
+        signalStatus: 'none',
+        error: msg,
+      };
     }
 
     if (expectedSeq !== this.requestSeq) {
-      return { ok: false, durationMs: 0, formatNote: 'canceled' };
+      return {
+        ok: false,
+        durationMs: 0,
+        formatNote: 'canceled',
+        playbackBackend: 'none',
+        effectiveGain: effectiveUserGain,
+        normalizationGain: 1.0,
+        peakDb: null,
+        rmsDb: null,
+        signalStatus: 'none',
+      };
+    }
+
+    // Measure loudness on decoded AudioBuffer (or normalized WAV bytes fallback)
+    let normGain = 1.0;
+    let peakDb: number | null = decoded.levelStats?.peakDb ?? null;
+    let rmsDb: number | null = decoded.levelStats?.rmsDb ?? null;
+    let signalStatus: VoiceSignalStatus = 'ok';
+    if (decoded.audioBuffer) {
+      const stats = decoded.levelStats || analyzeAudioBufferLevel(decoded.audioBuffer);
+      peakDb = stats.peakDb;
+      rmsDb = stats.rmsDb;
+      const plan = computeSpeechNormalizationGain(stats, -13.5, 0.92, 4.2);
+      normGain = plan.gain;
+      signalStatus = plan.status;
     }
 
     this.emitDiagnostics({
       decodingStatus: 'decoded',
       lastSpokenFormat: decoded.formatDescription,
       lastAudioDurationMs: decoded.durationMs,
+      audioPeakDb: peakDb,
+      audioRmsDb: rmsDb,
+      normalizationGain: normGain,
+      effectiveGain: effectiveUserGain,
+      speechSignalStatus: signalStatus,
     });
 
-    // Primary path: Web Audio API when AudioContext is running and AudioBuffer decoded
-    if (ctx && ctx.state === 'running' && this.analyser && decoded.audioBuffer) {
+    // Never report audible success for a completely silent audio buffer
+    if (decoded.audioBuffer && signalStatus === 'silent') {
+      const silentMsg = `Synthesized audio buffer is silent (peak ${peakDb ?? -120} dBFS).`;
+      this.emitDiagnostics({
+        playbackStatus: 'error',
+        lastError: silentMsg,
+        playbackFailureReason: silentMsg,
+      });
+      return {
+        ok: false,
+        durationMs: decoded.durationMs,
+        formatNote: decoded.formatDescription,
+        playbackBackend: 'none',
+        effectiveGain: effectiveUserGain,
+        normalizationGain: normGain,
+        peakDb,
+        rmsDb,
+        signalStatus: 'silent',
+        error: silentMsg,
+      };
+    }
+
+    // Primary path: Web Audio API with RMS normalization + soft DynamicsCompressor limiter
+    const targetNode = this.normGainNode || this.analyser;
+    if (ctx && ctx.state === 'running' && targetNode && decoded.audioBuffer) {
       try {
         this.releaseActiveAudioResources();
         this.cadenceDuration = 0;
         this.cadenceTimer = 0;
 
+        this.activeNormGain = normGain;
+        if (this.normGainNode) this.normGainNode.gain.value = normGain;
+        if (this.gainNode) this.gainNode.gain.value = effectiveUserGain;
+
         const src = ctx.createBufferSource();
         src.buffer = decoded.audioBuffer;
-        src.connect(this.analyser);
+        src.connect(targetNode);
         this.activeSource = src;
         this.activeAudioBuffer = decoded.audioBuffer;
         this.activeStartOffsetSec = 0;
@@ -535,60 +759,129 @@ class VoiceServiceImpl {
         this.activePlaybackType = 'webaudio';
         this.isPlayingAudio = true;
         this.isPaused = false;
-        this.onSpeakingChange?.(true);
-        this.emitDiagnostics({ playbackStatus: 'playing', lastError: null });
+        this.notifySpeakingChange(true);
+        this.emitDiagnostics({
+          playbackStatus: 'playing',
+          playbackBackend: 'webaudio',
+          effectiveGain: effectiveUserGain,
+          normalizationGain: normGain,
+          lastError: null,
+          playbackFailureReason: null,
+        });
 
-        src.onended = () => {
+        let endedCalled = false;
+        const finishWebAudio = () => {
+          if (endedCalled) return;
+          endedCalled = true;
           if (this.activeSource === src && expectedSeq === this.requestSeq) {
             this.handlePlaybackFinished();
             onCompleted?.();
           }
         };
+        src.onended = finishWebAudio;
         src.start(0);
+
+        // Safety watchdog in case Android WebView drops src.onended after Bluetooth/audio interruption
+        if (typeof window !== 'undefined') {
+          this.activeCompletionWatchdog = window.setTimeout(() => {
+            if (!this.isPaused) finishWebAudio();
+          }, Math.max(1800, decoded.durationMs + 1400));
+        }
+
         return {
           ok: true,
           durationMs: decoded.durationMs,
-          formatNote: decoded.formatDescription,
+          formatNote: `${decoded.formatDescription} · norm ${normGain.toFixed(2)}× · gain ${effectiveUserGain.toFixed(2)}`,
+          playbackBackend: 'webaudio',
+          effectiveGain: effectiveUserGain,
+          normalizationGain: normGain,
+          peakDb,
+          rmsDb,
+          signalStatus,
         };
       } catch (err) {
         // Fall through to HTMLAudioElement fallback below
         const msg = err instanceof Error ? err.message : 'WebAudio start failed';
-        this.emitDiagnostics({ lastError: msg });
+        this.emitDiagnostics({ lastError: msg, playbackFailureReason: msg });
       }
     }
 
-    // Fallback path: HTMLAudioElement with verified WAV Blob + guaranteed URL cleanup
+    // Fallback path: HTMLAudioElement with normalized PCM16 WAV Blob + guaranteed URL cleanup
     if (typeof Audio !== 'undefined' && typeof URL !== 'undefined') {
       try {
         this.releaseActiveAudioResources();
         this.cadenceDuration = 0;
         this.cadenceTimer = 0;
 
-        const blobBytes = new Uint8Array(decoded.wavBytes);
+        const normWav = normalizePcm16WavBytes(decoded.wavBytes, -13.5);
+        peakDb = normWav.stats.peakDb;
+        rmsDb = normWav.stats.rmsDb;
+        normGain = normWav.appliedGain;
+        signalStatus = normWav.status;
+
+        if (signalStatus === 'silent') {
+          const silentMsg = `HTMLAudio WAV payload is silent (peak ${peakDb} dBFS).`;
+          this.emitDiagnostics({
+            playbackStatus: 'error',
+            speechSignalStatus: 'silent',
+            audioPeakDb: peakDb,
+            audioRmsDb: rmsDb,
+            lastError: silentMsg,
+            playbackFailureReason: silentMsg,
+          });
+          return {
+            ok: false,
+            durationMs: decoded.durationMs,
+            formatNote: decoded.formatDescription,
+            playbackBackend: 'htmlaudio',
+            effectiveGain: effectiveUserGain,
+            normalizationGain: normGain,
+            peakDb,
+            rmsDb,
+            signalStatus: 'silent',
+            error: silentMsg,
+          };
+        }
+
+        const blobBytes = new Uint8Array(normWav.wavBytes);
         const blob = new Blob([blobBytes], { type: decoded.mimeType || 'audio/wav' });
         const objectUrl = URL.createObjectURL(blob);
         const el = new Audio(objectUrl);
-        el.volume = this.volume;
+        el.volume = effectiveUserGain;
         el.preload = 'auto';
+        (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+        el.setAttribute('playsinline', '');
 
         this.activeAudioEl = el;
         this.activeObjectUrl = objectUrl;
         this.activePlaybackType = 'htmlaudio';
         this.activeExpectedSeq = expectedSeq;
 
-        el.onended = () => {
+        let endedCalled = false;
+        const finishHtmlAudio = () => {
+          if (endedCalled) return;
+          endedCalled = true;
           if (this.activeAudioEl === el && expectedSeq === this.requestSeq) {
             this.handlePlaybackFinished();
             onCompleted?.();
           }
         };
+
+        el.onended = finishHtmlAudio;
         el.onerror = () => {
+          if (endedCalled) return;
+          endedCalled = true;
           if (this.activeAudioEl === el && expectedSeq === this.requestSeq) {
             const mediaErr = el.error?.message || `HTMLAudio media error code ${el.error?.code ?? 'unknown'}`;
             this.releaseActiveAudioResources();
             this.isPlayingAudio = false;
-            this.onSpeakingChange?.(false);
-            this.emitDiagnostics({ playbackStatus: 'error', lastError: mediaErr });
+            this.notifySpeakingChange(false);
+            this.emitDiagnostics({
+              playbackStatus: 'error',
+              playbackBackend: 'none',
+              lastError: mediaErr,
+              playbackFailureReason: mediaErr,
+            });
             onCompleted?.();
           }
         };
@@ -596,16 +889,48 @@ class VoiceServiceImpl {
         await el.play();
         if (expectedSeq !== this.requestSeq) {
           this.releaseActiveAudioResources();
-          return { ok: false, durationMs: 0, formatNote: 'canceled' };
+          return {
+            ok: false,
+            durationMs: 0,
+            formatNote: 'canceled',
+            playbackBackend: 'none',
+            effectiveGain: effectiveUserGain,
+            normalizationGain: normGain,
+            peakDb,
+            rmsDb,
+            signalStatus,
+          };
         }
+        if (typeof window !== 'undefined') {
+          this.activeCompletionWatchdog = window.setTimeout(() => {
+            if (!this.isPaused) finishHtmlAudio();
+          }, Math.max(1800, decoded.durationMs + 1600));
+        }
+
         this.isPlayingAudio = true;
         this.isPaused = false;
-        this.onSpeakingChange?.(true);
-        this.emitDiagnostics({ playbackStatus: 'playing', lastError: null });
+        this.notifySpeakingChange(true);
+        this.emitDiagnostics({
+          playbackStatus: 'playing',
+          playbackBackend: 'htmlaudio',
+          effectiveGain: effectiveUserGain,
+          normalizationGain: normGain,
+          audioPeakDb: peakDb,
+          audioRmsDb: rmsDb,
+          speechSignalStatus: signalStatus,
+          lastError: null,
+          playbackFailureReason: null,
+        });
         return {
           ok: true,
           durationMs: decoded.durationMs,
-          formatNote: decoded.formatDescription,
+          formatNote: `${decoded.formatDescription} (HTMLAudio · norm ${normGain.toFixed(2)}× · gain ${effectiveUserGain.toFixed(2)})`,
+          playbackBackend: 'htmlaudio',
+          effectiveGain: effectiveUserGain,
+          normalizationGain: normGain,
+          peakDb,
+          rmsDb,
+          signalStatus,
         };
       } catch (err) {
         this.releaseActiveAudioResources();
@@ -613,17 +938,49 @@ class VoiceServiceImpl {
           err instanceof Error
             ? `Playback blocked or failed (${err.message}). Tap screen once to unlock audio.`
             : 'HTMLAudio playback failed.';
-        this.emitDiagnostics({ playbackStatus: 'error', lastError: msg });
-        return { ok: false, durationMs: 0, formatNote: decoded.formatDescription, error: msg };
+        this.emitDiagnostics({
+          playbackStatus: 'error',
+          playbackBackend: 'none',
+          lastError: msg,
+          playbackFailureReason: msg,
+        });
+        return {
+          ok: false,
+          durationMs: 0,
+          formatNote: decoded.formatDescription,
+          playbackBackend: 'htmlaudio',
+          effectiveGain: effectiveUserGain,
+          normalizationGain: normGain,
+          peakDb,
+          rmsDb,
+          signalStatus,
+          error: msg,
+        };
       }
     }
 
     const noAudioMsg =
-      ctx && ctx.state === 'suspended'
-        ? 'AudioContext is suspended waiting for a user tap/gesture.'
+      ctx && this.isContextRecoverable(ctx.state)
+        ? `AudioContext is ${ctx.state} waiting for a user tap/gesture.`
         : 'No WebAudio or HTMLAudio output available in this environment.';
-    this.emitDiagnostics({ playbackStatus: 'error', lastError: noAudioMsg });
-    return { ok: false, durationMs: 0, formatNote: decoded.formatDescription, error: noAudioMsg };
+    this.emitDiagnostics({
+      playbackStatus: 'error',
+      playbackBackend: 'none',
+      lastError: noAudioMsg,
+      playbackFailureReason: noAudioMsg,
+    });
+    return {
+      ok: false,
+      durationMs: 0,
+      formatNote: decoded.formatDescription,
+      playbackBackend: 'none',
+      effectiveGain: effectiveUserGain,
+      normalizationGain: normGain,
+      peakDb,
+      rmsDb,
+      signalStatus,
+      error: noAudioMsg,
+    };
   }
 
   enqueueSpeak(request: VoiceSpeakRequest): void {
@@ -870,6 +1227,12 @@ class VoiceServiceImpl {
             legacySource: 'cache',
             durationMs: playRes.durationMs,
             formatNote: `AVE Neural Cache (${aveBinding.characterId} · ${voiceLabel} · ${previewExpr.emotion}) · ${playRes.formatNote}`,
+            playbackBackend: playRes.playbackBackend,
+            effectiveGain: playRes.effectiveGain,
+            normalizationGain: playRes.normalizationGain,
+            peakDb: playRes.peakDb,
+            rmsDb: playRes.rmsDb,
+            signalStatus: playRes.signalStatus,
           };
           this.emitDiagnostics({
             activeProvider: 'ave-neural',
@@ -970,6 +1333,12 @@ class VoiceServiceImpl {
             legacySource: 'cache',
             durationMs: playRes.durationMs,
             formatNote: `AVE Neural (${usedLabel}) · ${aveRes.metrics?.synthesisMs ?? '?'}ms synth · ${playRes.formatNote}`,
+            playbackBackend: playRes.playbackBackend,
+            effectiveGain: playRes.effectiveGain,
+            normalizationGain: playRes.normalizationGain,
+            peakDb: playRes.peakDb,
+            rmsDb: playRes.rmsDb,
+            signalStatus: playRes.signalStatus,
           };
           this.emitDiagnostics({
             activeProvider: 'ave-neural',
@@ -1215,10 +1584,13 @@ class VoiceServiceImpl {
             this.activePlaybackType = 'browser-tts';
             this.isPlayingAudio = true;
             this.isPaused = false;
-            this.onSpeakingChange?.(true);
+            this.notifySpeakingChange(true);
             const joinedReason = osFallbackNotes.length > 0 ? osFallbackNotes.join(' · ') : 'Browser OS Speech fallback active';
             this.emitDiagnostics({
               activeProvider: 'browser-tts',
+              playbackBackend: 'browser-tts',
+              effectiveGain: this.computeEffectiveUserGain(),
+              normalizationGain: 1.0,
               generationStatus: 'ready',
               decodingStatus: 'decoded',
               playbackStatus: 'playing',
@@ -1227,6 +1599,7 @@ class VoiceServiceImpl {
               lastVoicePoolCount: preSelection.poolCount,
               sharedFallbackVoice: preSelection.sharedFallbackVoice,
               fallbackReason: joinedReason,
+              playbackFailureReason: null,
               lastSpokenFormat: `OS Speech (${preSelection.voiceName || 'Default'} · ${profile.voiceName} · p=${profile.pitch.toFixed(2)} r=${profile.rate.toFixed(2)})`,
               lastError: cloudFailureReason,
             });
@@ -1249,8 +1622,8 @@ class VoiceServiceImpl {
             this.activePlaybackType = 'none';
             this.isPlayingAudio = false;
             this.isPaused = false;
-            this.onSpeakingChange?.(false);
-            this.emitDiagnostics({ playbackStatus: 'completed' });
+            this.notifySpeakingChange(false);
+            this.emitDiagnostics({ playbackStatus: 'completed', playbackBackend: 'none' });
             if (aveBinding) {
               AVEDiagnostics.updateCharacterStatus(aveBinding.characterId, {
                 lastPlaybackStatus: 'completed',
@@ -1259,7 +1632,7 @@ class VoiceServiceImpl {
             if (browserResult) finishOnce(browserResult);
           },
           onError: (reason) => {
-            this.emitDiagnostics({ lastError: reason });
+            this.emitDiagnostics({ lastError: reason, playbackFailureReason: reason });
           },
         }
       );
@@ -1608,6 +1981,70 @@ class VoiceServiceImpl {
       },
       { mode: allowCloud ? 'auto' : 'local-only' }
     );
+  }
+  /**
+   * Dedicated audibility verification test: speaks a sentence and waits until BOTH playback
+   * started AND genuinely ended (or reports the exact playback failure/timeout reason).
+   */
+  async runAudibilityVerificationTest(
+    characterId: AVEMainCharacterId = 'malik',
+    allowCloud = false
+  ): Promise<VoicePlaybackResult> {
+    this.unlock();
+    const binding = getAVECharacterBinding(characterId);
+    const line =
+      'Karibu Mji Mkuu! Checking speaker playback clarity, volume leveling, and end-of-line completion.';
+    return new Promise<VoicePlaybackResult>((resolve) => {
+      let settled = false;
+      const done = (res: VoicePlaybackResult) => {
+        if (settled) return;
+        settled = true;
+        if (timeoutId !== null && typeof window !== 'undefined') window.clearTimeout(timeoutId);
+        resolve(res);
+      };
+      const timeoutId =
+        typeof window !== 'undefined'
+          ? window.setTimeout(() => {
+              const d = this.getDiagnostics();
+              done({
+                played: d.playbackStatus === 'playing',
+                ended: false,
+                source: d.activeProvider === 'none' ? 'subtitle-fallback' : d.activeProvider,
+                playbackBackend: d.playbackBackend,
+                effectiveGain: d.effectiveGain,
+                normalizationGain: d.normalizationGain,
+                peakDb: d.audioPeakDb,
+                rmsDb: d.audioRmsDb,
+                signalStatus: d.speechSignalStatus,
+                error:
+                  d.playbackFailureReason ||
+                  'Playback did not report completion within 14 seconds.',
+              });
+            }, 14_000)
+          : null;
+
+      void this.speak(
+        characterId,
+        line,
+        allowCloud,
+        {
+          name: binding?.displayName || characterId,
+          language: 'en',
+          speechStyle: 'Audibility start-to-end verification test',
+          expression: { sceneType: 'indoor', emotionHint: 'reassuring' },
+        },
+        {
+          mode: allowCloud ? 'auto' : 'local-only',
+          onEnd: (endRes) => {
+            done({ ...endRes, ended: endRes.played });
+          },
+        }
+      ).then((startRes) => {
+        if (!startRes.played) {
+          done({ ...startRes, ended: false });
+        }
+      });
+    });
   }
 }
 

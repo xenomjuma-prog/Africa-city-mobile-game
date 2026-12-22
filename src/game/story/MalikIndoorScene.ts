@@ -250,7 +250,7 @@ export function buildMalikStageCResponse(chosen: MalikChoiceOption): MalikSceneB
 }
 
 /**
- * Stage D (~28s, 4 auto beats): Story hook leading to Nadia at Westgate Galleria (chron_s1_02).
+ * Stage D (~28s, 4 auto beats): Transition beat preserved for indoor café scene infrastructure.
  */
 export const MALIK_SCENE_STAGE_D: MalikSceneBeat[] = [
   {

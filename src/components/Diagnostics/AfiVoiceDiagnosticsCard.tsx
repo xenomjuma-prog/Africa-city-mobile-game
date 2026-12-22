@@ -127,6 +127,27 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
     }
   };
 
+  const handleVerifyAudibility = async () => {
+    setTesting(true);
+    setTestResult(null);
+    setCompareStatus('Verifying actual audible playback start → completion...');
+    try {
+      const res = await VoiceService.runAudibilityVerificationTest(swAuditionSpeaker, allowCloud);
+      setTestResult(res);
+      setCompareStatus(
+        res.played && res.ended
+          ? `Verified start → end playback via ${res.playbackBackend || res.source} (gain ${
+              res.effectiveGain?.toFixed(2) ?? '—'
+            }, norm ${res.normalizationGain?.toFixed(2) ?? '—'}×, peak ${
+              res.peakDb ?? '—'
+            } dBFS).`
+          : `Playback verification incomplete: ${res.error || 'Did not finish playback.'}`
+      );
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const handleTestCharacter = async (charId: AVEMainCharacterId) => {
     setTesting(true);
     setTestResult(null);
@@ -316,7 +337,46 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
             {diag.offlineVoiceReady ? 'Ready' : 'Not Ready'}
           </span>
         </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-white/55 shrink-0 whitespace-nowrap">Playback Backend</span>
+          <span className="text-right whitespace-nowrap text-sky-200">
+            {diag.playbackBackend}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-white/55 shrink-0 whitespace-nowrap">Buffer Duration</span>
+          <span className="text-right whitespace-nowrap text-white">
+            {diag.lastAudioDurationMs !== null ? `${(diag.lastAudioDurationMs / 1000).toFixed(2)}s` : '—'}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-white/55 shrink-0 whitespace-nowrap">Effective Gain</span>
+          <span className="text-right whitespace-nowrap text-white">
+            {diag.effectiveGain.toFixed(2)} · norm {diag.normalizationGain.toFixed(2)}×
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-white/55 shrink-0 whitespace-nowrap">Signal (Pk/RMS)</span>
+          <span
+            className={`text-right whitespace-nowrap ${
+              diag.speechSignalStatus === 'silent'
+                ? 'text-red-300'
+                : diag.speechSignalStatus === 'clipped'
+                ? 'text-amber-300'
+                : 'text-emerald-300'
+            }`}
+          >
+            {diag.audioPeakDb !== null ? `${diag.audioPeakDb} / ${diag.audioRmsDb ?? '—'} dB` : '—'}
+            {diag.speechSignalStatus !== 'none' ? ` (${diag.speechSignalStatus})` : ''}
+          </span>
+        </div>
       </div>
+
+      {diag.playbackFailureReason && (
+        <div className="rounded bg-red-500/15 border border-red-400/35 px-2 py-1 text-[10px] text-red-200 break-words">
+          Playback Failure: {diag.playbackFailureReason}
+        </div>
+      )}
 
       {/* Dedicated AVE — Africa Voice Engine Section (Phase 2: 7 Main Characters) */}
       <div className="rounded-lg border border-sky-400/25 bg-[#0b1320]/70 p-2.5 space-y-2">
@@ -869,15 +929,25 @@ export const AfiVoiceDiagnosticsCard: React.FC<AfiVoiceDiagnosticsCardProps> = (
       </div>
 
       {/* General Voice Playback Test */}
-      <div className="mt-1.5 flex items-center gap-2">
+      <div className="mt-1.5 flex items-center gap-2 flex-wrap">
         <button
           type="button"
           onClick={() => void handleTestPlayback()}
           disabled={testing}
-          className="flex-1 flex items-center justify-center gap-1.5 rounded bg-[#e59a24]/20 hover:bg-[#e59a24]/30 border border-[#e59a24]/50 px-2.5 py-1.5 text-[11px] font-semibold text-[#f3b444] disabled:opacity-50 cursor-pointer"
+          className="flex-1 min-w-[130px] flex items-center justify-center gap-1.5 rounded bg-[#e59a24]/20 hover:bg-[#e59a24]/30 border border-[#e59a24]/50 px-2.5 py-1.5 text-[11px] font-semibold text-[#f3b444] disabled:opacity-50 cursor-pointer"
         >
           <Volume2 className="h-3.5 w-3.5" />
           <span>{testing ? 'Testing Voice...' : 'Test Quick Playback'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleVerifyAudibility()}
+          disabled={testing}
+          className="flex-1 min-w-[150px] flex items-center justify-center gap-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 disabled:opacity-50 cursor-pointer"
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>{testing ? 'Verifying...' : 'Verify Start→End Playback'}</span>
         </button>
 
         {(diag.playbackStatus === 'playing' || testing) && (

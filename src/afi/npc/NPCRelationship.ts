@@ -42,15 +42,9 @@ export function assessNPCRelationship(
   }
 
   const catalogNpc = getNpcById(profile.npcId);
-  let decisionReaction = catalogNpc
+  const decisionReaction = catalogNpc
     ? getLatestNpcDecisionReaction(catalogNpc, story)
     : null;
-
-  // Also check Season 1 dec_chron_s1 explicitly if not matched above
-  if (!decisionReaction && catalogNpc?.decisionReactions && story.decisions.dec_chron_s1) {
-    decisionReaction =
-      catalogNpc.decisionReactions[`dec_chron_s1:${story.decisions.dec_chron_s1}`] ?? null;
-  }
 
   return {
     score,

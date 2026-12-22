@@ -88,10 +88,7 @@ export function detectTopic(message: string): AFITopic {
     low.includes('dad') ||
     low.includes('baba') ||
     low.includes('record') ||
-    low.includes('ledger') ||
-    low.includes('deed') ||
     low.includes('legacy') ||
-    low.includes('samuel') ||
     low.includes('kumbukumbu')
   ) {
     return 'father_records';
@@ -125,7 +122,6 @@ export function detectTopic(message: string): AFITopic {
   if (
     low.includes('westlands') ||
     low.includes('westgate') ||
-    low.includes('kibo') ||
     low.includes('tower') ||
     low.includes('deal') ||
     low.includes('contract') ||

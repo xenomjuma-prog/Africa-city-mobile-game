@@ -26,29 +26,9 @@ export function buildScopedNpcKnowledge(
 
   for (const evId of profile.knownStoryEvents) {
     if (evId === 'juma_return') {
-      npcSpecificFacts.push(`Knows ${context.playerName} just returned to Mji Mkuu.`);
+      npcSpecificFacts.push(`Knows ${context.playerName} is in Mji Mkuu.`);
     } else if (evId === 'juma_rented_home' && context.rentedHomeId) {
       npcSpecificFacts.push(`Knows Juma found accommodation in Kilimani.`);
-    } else if (
-      evId === 'malik_cafe_father_records' &&
-      context.story.storyFlags?.malikCafeSceneCompleted
-    ) {
-      npcSpecificFacts.push(`Knows Malik shared historical route records tied to Juma’s late father.`);
-    } else if (
-      evId === 'nadia_westgate_audit' &&
-      context.completedMissionIds.includes('chron_s1_02')
-    ) {
-      npcSpecificFacts.push(`Knows Nadia examined commercial permits and the old cooperative equity clause.`);
-    } else if (
-      evId === 'amina_westlands_lead' &&
-      context.completedMissionIds.includes('chron_s1_03')
-    ) {
-      npcSpecificFacts.push(`Knows Amina found disputed Westlands development deeds.`);
-    } else if (
-      evId === 'victor_alliance_choice' &&
-      context.story.decisions.dec_chron_s1
-    ) {
-      npcSpecificFacts.push(`Knows Juma’s Season 1 strategic alliance decision.`);
     }
   }
 

@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
 import { BookOpen, Film, History, Play, RotateCcw, Settings, Sparkles, Users, WifiOff } from 'lucide-react';
+import {
+  ACTIVE_CAMPAIGN_SHORT_TITLE,
+  ACTIVE_CAMPAIGN_SUBTITLE,
+  ACTIVE_CAMPAIGN_TITLE,
+} from '../../game/story/StoryCatalog';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface MainMenuProps {
@@ -13,7 +18,7 @@ interface MainMenuProps {
   onWatchIntro: () => void;
   onOpenSettings: () => void;
   onOpenCharacters: () => void;
-  onStartChroniclesFromLegacy?: () => void;
+  onMigrateLegacySave?: () => void;
 }
 
 export const MainMenu: React.FC<MainMenuProps> = ({
@@ -27,14 +32,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onWatchIntro,
   onOpenSettings,
   onOpenCharacters,
-  onStartChroniclesFromLegacy,
+  onMigrateLegacySave,
 }) => {
-  const [showLegacyModal, setShowLegacyModal] = useState(false);
+  const [showMigrationModal, setShowMigrationModal] = useState(false);
 
   const handlePrimaryClick = () => {
     if (updateRequired) return;
     if (hasSave && isLegacySave) {
-      setShowLegacyModal(true);
+      setShowMigrationModal(true);
       return;
     }
     onPlay();
@@ -49,9 +54,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <span aria-hidden="true">·</span>
           <span>Ten Districts</span>
           <span aria-hidden="true">·</span>
-          <span>The Mji Mkuu Chronicles</span>
+          <span>{ACTIVE_CAMPAIGN_SHORT_TITLE}</span>
           <span aria-hidden="true">·</span>
-          <span className="text-[#38bdf8]">Season 1: A New Beginning</span>
+          <span className="text-[#38bdf8]">{ACTIVE_CAMPAIGN_SUBTITLE}</span>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
           {!isOnline && (
@@ -67,21 +72,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       {/* Main Focal Editorial Lockup */}
       <div className="max-w-xl my-auto py-4">
         <div className="h-1 w-14 bg-[#e59a24] mb-4" />
-        <div className="flex items-center gap-2 text-xs uppercase tracking-[0.26em] text-[#f3b444] font-semibold mb-1.5">
+        <div className="flex items-center gap-2 text-xs uppercase tracking-[0.24em] text-[#f3b444] font-semibold mb-1.5">
           <Sparkles className="h-3.5 w-3.5 text-[#38bdf8]" />
-          <span>The Mji Mkuu Chronicles · Season 1</span>
+          <span>{ACTIVE_CAMPAIGN_TITLE}</span>
         </div>
         <h1 className="font-display text-6xl sm:text-7xl md:text-8xl font-bold tracking-tight text-[#f9f6ef] leading-[0.9] text-balance drop-shadow-[0_6px_28px_rgba(0,0,0,0.6)]">
           AFRICA CITY
         </h1>
         <p className="mt-4 max-w-md text-sm sm:text-base text-white/85 leading-relaxed">
-          Step into Mji Mkuu as Juma — an ambitious open-world African metropolis. Explore 10 connected districts, drive customized Nganyas, establish businesses, investigate confidential historical records, and make consequential decisions that shape the future.
+          Enter Mji Mkuu under the official campaign — <strong>{ACTIVE_CAMPAIGN_TITLE}</strong>. Explore all 10 districts, drive customized Nganyas, ride Metro-Rail and aircraft, step inside city buildings, and step into Juma’s investigation surrounding the Mji Accord, the erased Third Family, the Echo Stones, and David &ldquo;Mzee&rdquo; Wanjiru’s disappearance.
         </p>
 
         {isLegacySave && (
           <div className="mt-3.5 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs">
             <History className="h-3.5 w-3.5" />
-            <span>Archived Jacaranda Ledger save detected. Ready to start Chronicles or resume.</span>
+            <span>Previous campaign save detected. Backup &amp; migrate safely to Echoes of Mji Mkuu.</span>
           </div>
         )}
 
@@ -98,10 +103,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               {updateRequired
                 ? 'Update Required'
                 : !hasSave
-                ? 'Start Chronicles'
+                ? 'Start Echoes of Mji Mkuu'
                 : isLegacySave
-                ? 'Select Campaign'
-                : 'Continue Chronicles'}
+                ? 'Migrate Save & Play'
+                : 'Continue Echoes of Mji Mkuu'}
             </span>
           </button>
 
@@ -112,7 +117,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             className="game-surface inline-flex h-12 items-center gap-2 rounded-lg px-4 text-sm font-semibold text-white/90 hover:border-[#e59a24]/60 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Film className="h-4 w-4 text-[#38bdf8]" />
-            <span>{hasSave ? 'Replay Introduction' : 'Watch Intro'}</span>
+            <span>{hasSave ? 'Replay Prologue' : 'Watch Intro'}</span>
           </button>
 
           {hasSave && (
@@ -153,59 +158,42 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         )}
       </div>
 
-      {/* Legacy Campaign Selection Modal */}
-      {showLegacyModal && (
+      {/* Non-destructive Legacy Save Migration Modal (Echoes is the sole active campaign) */}
+      {showMigrationModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="max-w-md w-full bg-[#111620] border border-amber-500/40 rounded-xl p-6 shadow-2xl text-white">
             <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold uppercase tracking-wider mb-2">
               <BookOpen className="h-4 w-4" />
-              <span>Campaign Selection</span>
+              <span>Save Migration</span>
             </div>
             <h2 className="text-xl font-bold font-display text-white mb-2">
-              The Mji Mkuu Chronicles is Ready
+              {ACTIVE_CAMPAIGN_TITLE}
             </h2>
             <p className="text-sm text-white/80 leading-relaxed mb-6">
-              We detected an existing save from the archived <em>Jacaranda Ledger</em>. You can begin Juma’s new 8-season master campaign or continue playing the legacy storyline.
+              An existing save from an archived campaign was detected. Previous campaigns are preserved in archive storage and are no longer active. Migrating safely backs up your full original save first and keeps your cash, vehicles, outfits, housing, discovered streets, side missions, and settings intact.
             </p>
 
             <div className="space-y-3">
               <button
                 type="button"
                 onClick={() => {
-                  setShowLegacyModal(false);
-                  onStartChroniclesFromLegacy?.();
+                  setShowMigrationModal(false);
+                  onMigrateLegacySave?.();
                 }}
                 className="w-full flex flex-col text-left p-3.5 rounded-lg bg-[#e59a24] text-[#0d1117] font-semibold hover:bg-[#f3b444] transition-colors cursor-pointer shadow-md"
               >
                 <span className="text-base font-bold flex items-center gap-2">
                   <Sparkles className="h-4 w-4" />
-                  Start The Mji Mkuu Chronicles (Recommended)
+                  Backup &amp; Continue in Echoes of Mji Mkuu
                 </span>
                 <span className="text-xs text-[#0d1117]/85 mt-0.5">
-                  Begins Season 1: A New Beginning at Central Station. Preserves your money, vehicles, and achievements.
+                  Stores your previous save snapshot safely and launches the sole active campaign.
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  setShowLegacyModal(false);
-                  onPlay();
-                }}
-                className="w-full flex flex-col text-left p-3.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 transition-colors cursor-pointer"
-              >
-                <span className="text-sm font-semibold text-white/95 flex items-center gap-2">
-                  <History className="h-4 w-4 text-white/70" />
-                  Continue Archived Jacaranda Ledger
-                </span>
-                <span className="text-xs text-white/60 mt-0.5">
-                  Resume your previous Chapter progress in the original archived campaign.
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowLegacyModal(false)}
+                onClick={() => setShowMigrationModal(false)}
                 className="w-full py-2 text-xs text-white/50 hover:text-white/80 text-center transition-colors cursor-pointer"
               >
                 Cancel

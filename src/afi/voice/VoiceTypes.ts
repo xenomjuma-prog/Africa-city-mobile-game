@@ -13,9 +13,13 @@ export type VoicePlaybackMode = 'local-only' | 'auto' | 'cloud-assisted';
 export type VoiceAudioContextState =
   | 'uninitialized'
   | 'suspended'
+  | 'interrupted'
   | 'running'
   | 'closed'
   | 'unsupported';
+
+export type VoicePlaybackBackend = 'none' | 'webaudio' | 'htmlaudio' | 'browser-tts' | 'cadence';
+export type VoiceSignalStatus = 'none' | 'ok' | 'quiet-boosted' | 'silent' | 'clipped';
 
 export type VoiceGenerationStatus = 'idle' | 'generating' | 'ready' | 'error' | 'skipped';
 export type VoiceDecodingStatus = 'idle' | 'decoding' | 'decoded' | 'error';
@@ -62,6 +66,7 @@ export interface VoiceSpeakRequest {
 
 export interface VoicePlaybackResult {
   played: boolean;
+  ended?: boolean;
   source: VoiceProviderKind;
   /** Legacy compatibility alias kept for existing callers/diagnostics */
   legacySource?: 'cache' | 'gemini' | 'offline-cadence';
@@ -70,6 +75,12 @@ export interface VoicePlaybackResult {
   error?: string;
   durationMs?: number;
   formatNote?: string;
+  playbackBackend?: VoicePlaybackBackend;
+  effectiveGain?: number;
+  normalizationGain?: number;
+  peakDb?: number | null;
+  rmsDb?: number | null;
+  signalStatus?: VoiceSignalStatus;
 }
 
 export interface VoiceDiagnosticsSnapshot {
@@ -98,5 +109,13 @@ export interface VoiceDiagnosticsSnapshot {
   lastSpokenFormat: string | null;
   lastAudioDurationMs: number | null;
   queueLength: number;
+  /** Audibility & playback pipeline diagnostics */
+  playbackBackend: VoicePlaybackBackend;
+  effectiveGain: number;
+  normalizationGain: number;
+  audioPeakDb: number | null;
+  audioRmsDb: number | null;
+  speechSignalStatus: VoiceSignalStatus;
+  playbackFailureReason: string | null;
 }
 

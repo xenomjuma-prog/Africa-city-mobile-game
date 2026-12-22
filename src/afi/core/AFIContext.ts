@@ -1,4 +1,7 @@
-import { createDefaultStoryState } from '../../game/story/StoryCatalog';
+import {
+  ACTIVE_ENTRY_MISSION_ID,
+  createDefaultStoryState,
+} from '../../game/story/StoryCatalog';
 import type { HudSnapshot, StoryState } from '../../game/types';
 import type { AFIContextSnapshot } from '../types/AFITypes';
 
@@ -9,8 +12,8 @@ export function createDefaultAFIContext(
   return {
     playerId: overrides?.playerId || 'juma',
     playerName: overrides?.playerName || 'Juma',
-    missionId: overrides?.missionId ?? 'chron_s1_01',
-    missionTitle: overrides?.missionTitle ?? 'Return to Mji Mkuu',
+    missionId: overrides?.missionId ?? ACTIVE_ENTRY_MISSION_ID,
+    missionTitle: overrides?.missionTitle ?? 'Begin the Investigation',
     objectiveId: overrides?.objectiveId ?? null,
     objectiveLabel: overrides?.objectiveLabel ?? null,
     districtId: overrides?.districtId ?? 'cbd',

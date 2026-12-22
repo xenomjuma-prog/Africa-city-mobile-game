@@ -1,9 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Award, Pause, Play, RotateCcw, Compass, Film } from 'lucide-react';
-import { DECISIONS, ENDINGS, getRelationshipTier } from '../../game/story/StoryCatalog';
+import {
+  ACTIVE_CAMPAIGN_SHORT_TITLE,
+  ACTIVE_CAMPAIGN_SUBTITLE,
+  ACTIVE_CAMPAIGN_TITLE,
+  ACTIVE_DECISION_IDS,
+  DECISIONS,
+  ECHOES_STORY_BIBLE_STATUS,
+  ENDINGS,
+  getRelationshipTier,
+} from '../../game/story/StoryCatalog';
 import { NPC_CATALOG } from '../../game/npc/NpcCatalog';
 import { DISTRICTS, HIDDEN_LOCATIONS } from '../../game/world/CityData';
-import type { DecisionId, EndingId, StoryState } from '../../game/types';
+import type { EndingId, StoryState } from '../../game/types';
 
 interface EndingCreditsOverlayProps {
   endingId: EndingId;
@@ -16,22 +25,19 @@ interface EndingCreditsOverlayProps {
 
 const CREDIT_SECTIONS: Array<{ role: string; names: string[] }> = [
   { role: 'Created & Produced For', names: ['AFRICA CITY — Mji Mkuu Edition'] },
-  { role: 'Original Story & Screenplay', names: ['The Jacaranda Ledger', 'Chapters I–IV · Three Branching Endings'] },
   {
-    role: 'Featuring the Cast of Mji Mkuu',
+    role: 'Official Main Campaign',
+    names: [ACTIVE_CAMPAIGN_TITLE, 'Canonical story-bible chapters pending full import'],
+  },
+  {
+    role: 'Core Narrative Pillars',
     names: [
-      'Juma — Newcomer & Protagonist',
-      'Neema — Investigative Journalist',
-      'Hassan Karanja — CEO, Kibo Holdings',
-      'Zuri Odhiambo — Director, Enterprise Co-op',
-      'Baraka Mwangi — Harbor Broker, Pwani Pier',
-      'Inspector Grace — Municipal Investigator',
-      'Omar Bakari — Master Boatbuilder',
-      'David — City Mentor, Uhuru Plaza',
-      'Brian — Shopkeeper, Brian’s Duka',
-      'Amina — Chef & Owner, Amina’s Kitchen',
-      'Kevin — Taxi Operator, Central Rank',
-      'Wanjiku — Fashion Designer, Soko Market',
+      'The Mji Accord',
+      'The Three Founding Families & The Erased Third Family',
+      'The Echo Stones & The Listening Ability',
+      'David "Mzee" Wanjiru’s Disappearance',
+      'Juma’s Investigation & Transformation',
+      'The Political & Historical Conspiracy Surrounding Mji Mkuu',
     ],
   },
   {
@@ -53,7 +59,7 @@ const CREDIT_SECTIONS: Array<{ role: string; names: string[] }> = [
     role: 'Technology & Audio',
     names: [
       'React · TypeScript · Three.js · WebGL',
-      'Procedural Afro-Cinematic Web Audio Score',
+      'Africa Intelligence (AFI) & Africa Voice Engine (AVE)',
       'Trilingual Dialogue — English · Kiswahili · Sheng',
       'Offline-First IndexedDB Save Engine v2',
     ],
@@ -92,13 +98,7 @@ export const EndingCreditsOverlay: React.FC<EndingCreditsOverlayProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [tab, autoScroll]);
 
-  const decisionIds: DecisionId[] = [
-    'dec_loyalty',
-    'dec_business',
-    'dec_trust',
-    'dec_david',
-    'dec_final',
-  ];
+  const decisionIds = ACTIVE_DECISION_IDS;
 
   return (
     <div
@@ -113,14 +113,16 @@ export const EndingCreditsOverlay: React.FC<EndingCreditsOverlayProps> = ({
         <div>
           <div
             className="text-xs uppercase tracking-[0.26em] font-semibold"
-            style={{ color: ending.accentColor }}
+            style={{ color: ending?.accentColor ?? '#f3b444' }}
           >
-            {ending.roman} · {story.unlockedEndings.length}/3 Endings Unlocked
+            {ACTIVE_CAMPAIGN_SHORT_TITLE} · {ACTIVE_CAMPAIGN_SUBTITLE}
           </div>
           <h1 className="font-display text-3xl sm:text-5xl font-bold uppercase tracking-wide leading-none mt-1">
-            {ending.title}
+            {ending?.title ?? ACTIVE_CAMPAIGN_SHORT_TITLE}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1">{ending.tagline}</p>
+          <p className="text-xs sm:text-sm text-slate-300 mt-1">
+            {ending?.tagline ?? ACTIVE_CAMPAIGN_TITLE}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -157,60 +159,68 @@ export const EndingCreditsOverlay: React.FC<EndingCreditsOverlayProps> = ({
           {/* City impact + stats strip */}
           <div className="bg-[#101621] border border-white/10 rounded-lg p-4">
             <div className="text-[11px] uppercase tracking-[0.2em] text-amber-400 font-semibold">
-              Fate of Mji Mkuu
+              {ACTIVE_CAMPAIGN_TITLE}
             </div>
-            <p className="text-sm text-slate-200 mt-1.5 leading-relaxed">{ending.cityImpact}</p>
+            <p className="text-sm text-slate-200 mt-1.5 leading-relaxed">
+              {ECHOES_STORY_BIBLE_STATUS.fullBibleLoaded
+                ? ending?.cityImpact
+                : ECHOES_STORY_BIBLE_STATUS.missingSectionsNote}
+            </p>
             <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-300 font-mono">
               <span>Missions {completedMissionCount}/{totalMissionCount}</span>
               <span>·</span>
               <span>Districts {story.visitedDistrictIds.length}/{DISTRICTS.length}</span>
               <span>·</span>
               <span>Secrets {story.discoveredSecrets.length}/{HIDDEN_LOCATIONS.length}</span>
-              <span>·</span>
-              <span>Endings {story.unlockedEndings.length}/3</span>
             </div>
           </div>
 
           {/* Decisions Recap */}
           <div>
             <h2 className="text-xs uppercase tracking-[0.2em] text-slate-400 font-semibold mb-2.5">
-              Your Decisions & Consequences
+              Campaign Decisions
             </h2>
-            <div className="space-y-2">
-              {decisionIds.map((dId) => {
-                const def = DECISIONS[dId];
-                const chosenId = story.decisions[dId];
-                const opt = def.options.find((o) => o.id === chosenId);
-                return (
-                  <div
-                    key={dId}
-                    className="bg-[#101621] border border-white/10 rounded p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-amber-400">{def.title}</div>
-                      {opt ? (
-                        <>
-                          <div className="text-sm font-semibold text-[#f8f5ec] mt-0.5">
-                            {opt.outcomeTag}
-                          </div>
-                          <p className="text-xs text-slate-300 mt-0.5 leading-snug">
-                            {opt.recapText}
-                          </p>
-                        </>
-                      ) : (
-                        <div className="text-xs text-slate-400 mt-0.5">Skipped or not yet made</div>
-                      )}
+            {decisionIds.length === 0 ? (
+              <div className="bg-[#101621] border border-white/10 rounded p-3.5 text-xs text-slate-300">
+                Branching decisions for {ACTIVE_CAMPAIGN_TITLE} will appear here when the canonical story bible is imported.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {decisionIds.map((dId) => {
+                  const def = DECISIONS[dId];
+                  const chosenId = story.decisions[dId];
+                  const opt = def?.options.find((o) => o.id === chosenId);
+                  return (
+                    <div
+                      key={dId}
+                      className="bg-[#101621] border border-white/10 rounded p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-amber-400">{def?.title ?? dId}</div>
+                        {opt ? (
+                          <>
+                            <div className="text-sm font-semibold text-[#f8f5ec] mt-0.5">
+                              {opt.outcomeTag}
+                            </div>
+                            <p className="text-xs text-slate-300 mt-0.5 leading-snug">
+                              {opt.recapText}
+                            </p>
+                          </>
+                        ) : (
+                          <div className="text-xs text-slate-400 mt-0.5">Not yet made</div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Final Character Relationships */}
           <div>
             <h2 className="text-xs uppercase tracking-[0.2em] text-slate-400 font-semibold mb-2.5">
-              Final Relationships
+              Character Relationships
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {NPC_CATALOG.map((npc) => {
@@ -254,7 +264,7 @@ export const EndingCreditsOverlay: React.FC<EndingCreditsOverlayProps> = ({
           >
             <div>
               <div className="text-xs tracking-[0.3em] uppercase text-amber-400">
-                Mji Mkuu Pictures
+                {ACTIVE_CAMPAIGN_SUBTITLE}
               </div>
               <div className="font-display text-5xl font-bold tracking-widest uppercase mt-1">
                 AFRICA CITY
@@ -285,7 +295,7 @@ export const EndingCreditsOverlay: React.FC<EndingCreditsOverlayProps> = ({
           className="min-h-[44px] px-4 py-2 bg-white/10 hover:bg-white/20 text-[#f4f1ea] text-xs uppercase tracking-wider font-semibold rounded flex items-center gap-2 cursor-pointer"
         >
           <RotateCcw className="w-4 h-4" />
-          <span>Replay Finale (Another Ending)</span>
+          <span>Replay Prologue</span>
         </button>
         <button
           type="button"

@@ -11,7 +11,16 @@ import {
   type StoryState,
 } from '../game/types';
 import { sanitizeAFIMemoryStore, syncAFIMemoryToLegacyMap } from '../afi/memory/MemoryMigration';
-import { createDefaultRelationships, createDefaultStoryState } from '../game/story/StoryCatalog';
+import {
+  ACTIVE_CAMPAIGN_ID,
+  ACTIVE_ENTRY_MISSION_ID,
+  createDefaultRelationships,
+  createDefaultStoryState,
+} from '../game/story/StoryCatalog';
+import {
+  detectLegacyCampaignId,
+  isLegacyStoryMissionId,
+} from '../game/story/LEGACY_ARCHIVED_CAMPAIGNS';
 import { INTERIOR_DOORS, PLAYER_SPAWN } from '../game/world/CityData';
 
 const DB_NAME = 'africa-city-mji-mkuu-db';
@@ -20,7 +29,9 @@ const STORE_SAVES = 'saves';
 const STORE_DIALOGUES = 'dialogues';
 const STORE_TTS = 'tts_audio';
 const PRIMARY_SLOT = 'slot_main';
+const LEGACY_BACKUP_SLOT = 'legacy_backup_pre_echoes';
 const FALLBACK_KEY = 'africa_city_save_v1';
+const LEGACY_BACKUP_FALLBACK_KEY = 'africa_city_legacy_save_backup_v1';
 export const MAX_IDB_TTS_ENTRIES = 36;
 
 const ALL_NPC_IDS: NpcId[] = [
@@ -105,7 +116,7 @@ export function createDefaultSave(): SaveData {
     equippedOutfitId: 'starter_tee',
     ownedOutfitIds: ['starter_tee'],
     ownedVehicleIds: ['sedan'],
-    activeMissionId: 'chron_s1_01',
+    activeMissionId: ACTIVE_ENTRY_MISSION_ID,
     completedMissionIds: [],
     missionProgress: {},
     timeOfDayHours: 9.8,
@@ -571,6 +582,95 @@ export const SaveService = {
       // ignore
     }
     return ok;
+  },
+
+  async backupLegacySave(legacySave: SaveData): Promise<boolean> {
+    const snapshot = {
+      backedUpAt: Date.now(),
+      legacyCampaignId: detectLegacyCampaignId({
+        activeMissionId: legacySave.activeMissionId,
+        completedMissionIds: legacySave.completedMissionIds,
+        decisions: legacySave.story?.decisions,
+      }),
+      save: legacySave,
+    };
+    const ok = await idbPut(STORE_SAVES, LEGACY_BACKUP_SLOT, snapshot);
+    try {
+      localStorage.setItem(LEGACY_BACKUP_FALLBACK_KEY, JSON.stringify(snapshot));
+    } catch {
+      // ignore
+    }
+    return ok;
+  },
+
+  async getLegacySaveBackup(): Promise<{
+    backedUpAt: number;
+    legacyCampaignId: string | null;
+    save: SaveData;
+  } | null> {
+    const fromIdb = await idbGet<{
+      backedUpAt: number;
+      legacyCampaignId: string | null;
+      save: SaveData;
+    }>(STORE_SAVES, LEGACY_BACKUP_SLOT);
+    if (fromIdb?.save) return fromIdb;
+    try {
+      const raw = localStorage.getItem(LEGACY_BACKUP_FALLBACK_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.save) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  },
+
+  async migrateLegacySaveToEchoes(existing: SaveData): Promise<SaveData> {
+    await this.backupLegacySave(existing);
+    const legacyCampaignId =
+      detectLegacyCampaignId({
+        activeMissionId: existing.activeMissionId,
+        completedMissionIds: existing.completedMissionIds,
+        decisions: existing.story?.decisions,
+      }) ?? 'legacy_unknown';
+
+    // Preserve all open-world side missions (s01..s10) and all player assets/progress/settings.
+    const preservedSideCompleted = existing.completedMissionIds.filter(
+      (id) => !isLegacyStoryMissionId(id)
+    );
+    const preservedProgress: Record<string, string[]> = {};
+    for (const [mId, objs] of Object.entries(existing.missionProgress || {})) {
+      if (!isLegacyStoryMissionId(mId)) {
+        preservedProgress[mId] = [...objs];
+      }
+    }
+
+    const baseStory = existing.story ?? createDefaultStoryState();
+    const migrated: SaveData = {
+      ...existing,
+      version: 2,
+      savedAt: Date.now(),
+      activeMissionId: ACTIVE_ENTRY_MISSION_ID,
+      completedMissionIds: preservedSideCompleted,
+      missionProgress: preservedProgress,
+      story: {
+        ...baseStory,
+        currentChapter: 1,
+        decisions: {},
+        completedEndingId: null,
+        unlockedEndings: [],
+        storyFlags: {
+          ...(baseStory.storyFlags || {}),
+          activeCampaignId: ACTIVE_CAMPAIGN_ID,
+          migratedFromLegacyCampaign: true,
+          legacyCampaignId,
+          legacyBackupSavedAt: String(Date.now()),
+        },
+      },
+    };
+    await this.saveGame(migrated);
+    return migrated;
   },
 
   async resetGame(): Promise<SaveData> {

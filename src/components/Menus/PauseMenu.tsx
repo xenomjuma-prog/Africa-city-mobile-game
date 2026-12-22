@@ -44,7 +44,12 @@ import {
 } from '../../game/missions/MissionSystem';
 import { NPC_CATALOG } from '../../game/npc/NpcCatalog';
 import {
+  ACTIVE_CAMPAIGN_TITLE,
+  ACTIVE_DECISION_IDS,
+  ACTIVE_ENDING_IDS,
   DECISIONS,
+  ECHOES_CANON_ELEMENTS,
+  ECHOES_STORY_BIBLE_STATUS,
   ENDINGS,
   STORY_CHAPTERS,
   getRelationshipTier,
@@ -82,15 +87,9 @@ export type PauseTab = 'overview' | 'story' | 'missions' | 'shop' | 'map' | 'set
 export type ShopSubTab = 'wardrobe' | 'vehicles' | 'restaurant';
 type MissionFilter = 'all' | 'story' | 'side' | 'done';
 
-const DECISION_ORDER: DecisionId[] = [
-  'dec_loyalty',
-  'dec_business',
-  'dec_trust',
-  'dec_david',
-  'dec_final',
-];
+const DECISION_ORDER: readonly DecisionId[] = ACTIVE_DECISION_IDS;
 
-const ENDING_ORDER: EndingId[] = ['ending_people', 'ending_empire', 'ending_shadow'];
+const ENDING_ORDER: readonly EndingId[] = ACTIVE_ENDING_IDS;
 
 function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -691,13 +690,8 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   const equippedOutfit = getOutfitById(hud.equippedOutfitId);
   const xpProgress = (hud.xp % 250) / 250;
   const decisionsMadeCount = DECISION_ORDER.filter((d) => Boolean(hud.story.decisions[d])).length;
-  const canReplayFinale =
-    hud.completedMissionIds.includes('m14_city_divided') ||
-    hud.story.unlockedEndings.length > 0;
-  const canReplayMalikScene = Boolean(
-    hud.story.storyFlags?.malikCafeSceneCompleted ||
-      hud.completedMissionIds.includes('chron_s1_02')
-  );
+  const canReplayFinale = false;
+  const canReplayMalikScene = Boolean(hud.story.storyFlags?.malikCafeSceneCompleted);
 
   const currentChapterInfo =
     STORY_CHAPTERS.find((c) => c.chapter === hud.story.currentChapter) || STORY_CHAPTERS[0];
@@ -1008,9 +1002,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
                 <div className="max-w-xl">
                   <div className="text-[11px] uppercase tracking-[0.22em] text-[#f3b444] font-semibold">
-                    {hud.activeMission?.id.startsWith('m0') || hud.activeMission?.id.startsWith('m1')
-                      ? `The Jacaranda Ledger · Chapter ${currentChapterInfo.chapter} of 4`
-                      : 'The Mji Mkuu Chronicles · Season 1: A New Beginning'}
+                    {ACTIVE_CAMPAIGN_TITLE}
                   </div>
                   <h3 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white mt-0.5">
                     {currentChapterInfo.title}
@@ -1050,120 +1042,96 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/6 px-3 text-xs font-semibold text-white hover:border-[#e59a24] cursor-pointer whitespace-nowrap"
                   >
                     <Film className="h-3.5 w-3.5 text-[#f3b444]" />
-                    <span>Replay Introduction</span>
+                    <span>Replay Prologue</span>
                   </button>
                   <button
                     type="button"
                     disabled={!canReplayFinale}
                     onClick={onReplayFinale}
-                    title={
-                      canReplayFinale
-                        ? 'Replay the Chapter 4 finale scene to unlock another ending'
-                        : 'Complete M14: A City Divided to unlock finale replay'
-                    }
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap ${
-                      canReplayFinale
-                        ? 'bg-[#e59a24] text-[#0d1117] hover:bg-[#f3b444] cursor-pointer'
-                        : 'border border-white/10 bg-white/4 text-white/40 cursor-not-allowed'
-                    }`}
+                    title="Finale scenes are awaiting the canonical Echoes of Mji Mkuu story bible"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/4 px-3 text-xs font-semibold text-white/40 cursor-not-allowed whitespace-nowrap"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    <span>{canReplayFinale ? 'Replay Finale' : 'Finale Locked (M14)'}</span>
+                    <span>Finale Pending Canon</span>
                   </button>
                 </div>
               </div>
 
-              {/* 4-Chapter Arc */}
+              {/* Canonical Story Foundation Elements */}
               <div>
                 <h4 className="text-xs uppercase tracking-[0.18em] text-white/55 font-semibold mb-2.5">
-                  Chapters
+                  Canonical Story Pillars · {ECHOES_CANON_ELEMENTS.length} Foundation Elements
                 </h4>
                 <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                  {STORY_CHAPTERS.map((ch) => {
-                    const isCurrent = ch.chapter === hud.story.currentChapter;
-                    const isPast = ch.chapter < hud.story.currentChapter || Boolean(hud.story.completedEndingId);
-                    return (
-                      <div
-                        key={ch.chapter}
-                        className={`rounded-lg border p-3 ${
-                          isCurrent
-                            ? 'border-[#e59a24]/70 bg-[#e59a24]/10'
-                            : 'border-white/10 bg-white/[0.03]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-[11px] font-semibold">
-                          <span className={isCurrent ? 'text-[#f3b444]' : 'text-white/55'}>
-                            Chapter {ch.chapter}
-                          </span>
-                          <span
-                            className={
-                              isPast
-                                ? 'text-emerald-400'
-                                : isCurrent
-                                ? 'text-[#f3b444]'
-                                : 'text-white/35'
-                            }
-                          >
-                            {isPast ? 'Completed' : isCurrent ? 'Active' : 'Upcoming'}
-                          </span>
-                        </div>
-                        <div className="font-display text-lg font-bold text-white mt-0.5 leading-tight">
-                          {ch.title}
-                        </div>
-                        <div className="text-[11px] text-white/50 mt-0.5">{ch.subtitle}</div>
-                        <p className="text-[11px] text-white/70 mt-1.5 leading-snug">{ch.logline}</p>
+                  {ECHOES_CANON_ELEMENTS.map((el) => (
+                    <div
+                      key={el.id}
+                      className="rounded-lg border border-white/10 bg-white/[0.03] p-3"
+                    >
+                      <div className="font-display text-base font-bold text-[#f3b444] leading-tight">
+                        {el.title}
                       </div>
-                    );
-                  })}
+                      <p className="text-[11px] text-white/70 mt-1 leading-snug">{el.summary}</p>
+                    </div>
+                  ))}
                 </div>
+                <p className="mt-2.5 text-[11px] text-white/50">
+                  {ECHOES_STORY_BIBLE_STATUS.missingSectionsNote}
+                </p>
               </div>
 
               {/* Key Story Decisions */}
               <div>
                 <h4 className="text-xs uppercase tracking-[0.18em] text-white/55 font-semibold mb-2.5">
-                  Key Decisions · {decisionsMadeCount}/{DECISION_ORDER.length} Made
+                  Key Decisions · {decisionsMadeCount}/{DECISION_ORDER.length}
                 </h4>
-                <div className="space-y-2">
-                  {DECISION_ORDER.map((dId) => {
-                    const def = DECISIONS[dId];
-                    const chosenId = hud.story.decisions[dId];
-                    const opt = def.options.find((o) => o.id === chosenId);
-                    return (
-                      <div
-                        key={dId}
-                        className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="font-semibold text-[#f3b444]">{def.title}</span>
-                            <span className="text-white/30" aria-hidden="true">·</span>
-                            <span className="text-white/50">Chapter {def.chapter}</span>
-                          </div>
-                          {opt ? (
-                            <>
-                              <div className="text-xs font-semibold text-white mt-0.5">
-                                {opt.outcomeTag}
-                              </div>
-                              <p className="text-[11px] text-white/70 mt-0.5 leading-snug">
-                                {opt.recapText}
-                              </p>
-                            </>
-                          ) : (
-                            <p className="text-[11px] text-white/45 mt-0.5">
-                              Not yet decided — {def.stakes}
-                            </p>
-                          )}
-                        </div>
-                        <span
-                          className="text-[11px] font-medium shrink-0"
-                          style={{ color: opt ? opt.accentColor : 'rgba(255,255,255,0.35)' }}
+                {DECISION_ORDER.length === 0 ? (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11px] text-white/60">
+                    Active campaign decisions will populate once the full ECHOES OF MJI MKUU story bible is supplied. Previous campaign decisions are safely preserved in the archive backup.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {DECISION_ORDER.map((dId) => {
+                      const def = DECISIONS[dId];
+                      const chosenId = hud.story.decisions[dId];
+                      const opt = def.options.find((o) => o.id === chosenId);
+                      return (
+                        <div
+                          key={dId}
+                          className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
                         >
-                          {opt ? 'Recorded' : 'Pending'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="font-semibold text-[#f3b444]">{def.title}</span>
+                              <span className="text-white/30" aria-hidden="true">·</span>
+                              <span className="text-white/50">Chapter {def.chapter}</span>
+                            </div>
+                            {opt ? (
+                              <>
+                                <div className="text-xs font-semibold text-white mt-0.5">
+                                  {opt.outcomeTag}
+                                </div>
+                                <p className="text-[11px] text-white/70 mt-0.5 leading-snug">
+                                  {opt.recapText}
+                                </p>
+                              </>
+                            ) : (
+                              <p className="text-[11px] text-white/45 mt-0.5">
+                                Not yet decided — {def.stakes}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className="text-[11px] font-medium shrink-0"
+                            style={{ color: opt ? opt.accentColor : 'rgba(255,255,255,0.35)' }}
+                          >
+                            {opt ? 'Recorded' : 'Pending'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* 11 Character Relationships */}
@@ -1216,50 +1184,54 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                 </div>
               </div>
 
-              {/* 3 Endings Showcase */}
+              {/* Campaign Endings */}
               <div>
                 <h4 className="text-xs uppercase tracking-[0.18em] text-white/55 font-semibold mb-2.5">
-                  Endings · {hud.story.unlockedEndings.length}/3 Unlocked
+                  Campaign Endings
                 </h4>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {ENDING_ORDER.map((eId) => {
-                    const def = ENDINGS[eId];
-                    const unlocked = hud.story.unlockedEndings.includes(eId);
-                    const isLatest = hud.story.completedEndingId === eId;
-                    return (
-                      <div
-                        key={eId}
-                        className={`rounded-lg border p-3.5 ${
-                          unlocked
-                            ? 'border-white/20 bg-white/[0.05]'
-                            : 'border-white/8 bg-white/[0.02]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-[11px] font-semibold">
-                          <span style={{ color: unlocked ? def.accentColor : 'rgba(255,255,255,0.4)' }}>
-                            {def.roman}
-                          </span>
-                          <span className={unlocked ? 'text-emerald-400' : 'text-white/35'}>
-                            {isLatest ? 'Active Ending' : unlocked ? 'Unlocked' : 'Locked'}
-                          </span>
+                {ENDING_ORDER.length === 0 ? (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11px] text-white/60">
+                    Endings for {ACTIVE_CAMPAIGN_TITLE} are awaiting the full supplied story bible. Legacy campaign endings are archived safely outside active play.
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {ENDING_ORDER.map((eId) => {
+                      const def = ENDINGS[eId];
+                      const unlocked = hud.story.unlockedEndings.includes(eId);
+                      const isLatest = hud.story.completedEndingId === eId;
+                      return (
+                        <div
+                          key={eId}
+                          className={`rounded-lg border p-3.5 ${
+                            unlocked
+                              ? 'border-white/20 bg-white/[0.05]'
+                              : 'border-white/8 bg-white/[0.02]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-semibold">
+                            <span style={{ color: unlocked ? def.accentColor : 'rgba(255,255,255,0.4)' }}>
+                              {def.roman}
+                            </span>
+                            <span className={unlocked ? 'text-emerald-400' : 'text-white/35'}>
+                              {isLatest ? 'Active Ending' : unlocked ? 'Unlocked' : 'Locked'}
+                            </span>
+                          </div>
+                          <div className="font-display text-lg font-bold text-white mt-1 flex items-center gap-1.5">
+                            {unlocked ? (
+                              <Award className="h-4 w-4 shrink-0" style={{ color: def.accentColor }} />
+                            ) : (
+                              <Lock className="h-3.5 w-3.5 text-white/35 shrink-0" />
+                            )}
+                            <span className="truncate">{unlocked ? def.title : 'Undiscovered Ending'}</span>
+                          </div>
+                          <p className="text-[11px] text-white/65 mt-1 leading-snug">
+                            {unlocked ? def.cityImpact : 'Awaiting story completion.'}
+                          </p>
                         </div>
-                        <div className="font-display text-lg font-bold text-white mt-1 flex items-center gap-1.5">
-                          {unlocked ? (
-                            <Award className="h-4 w-4 shrink-0" style={{ color: def.accentColor }} />
-                          ) : (
-                            <Lock className="h-3.5 w-3.5 text-white/35 shrink-0" />
-                          )}
-                          <span className="truncate">{unlocked ? def.title : 'Undiscovered Ending'}</span>
-                        </div>
-                        <p className="text-[11px] text-white/65 mt-1 leading-snug">
-                          {unlocked
-                            ? def.cityImpact
-                            : 'Complete Chapter 4 and choose a different fate for the Jacaranda Ledger.'}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
