@@ -3,10 +3,14 @@ import {
   type DecisionId,
   type DialogueMessage,
   type DistrictId,
+  type EchoAbilityId,
+  type EchoesState,
   type EndingId,
+  type FactionId,
   type HousingState,
   type NpcId,
   type NpcMemoryEntry,
+  type RegionId,
   type SaveData,
   type StoryState,
 } from '../game/types';
@@ -14,6 +18,7 @@ import { sanitizeAFIMemoryStore, syncAFIMemoryToLegacyMap } from '../afi/memory/
 import {
   ACTIVE_CAMPAIGN_ID,
   ACTIVE_ENTRY_MISSION_ID,
+  createDefaultEchoesState,
   createDefaultRelationships,
   createDefaultStoryState,
 } from '../game/story/StoryCatalog';
@@ -81,6 +86,41 @@ const VALID_ENDINGS = new Set<EndingId>([
   'ending_people',
   'ending_empire',
   'ending_shadow',
+  'ending_keepers_sacrifice',
+  'ending_survivor',
+  'ending_revolution',
+  'ending_reconciliation',
+  'ending_architects_gambit',
+  'ending_long_way_home',
+]);
+
+const VALID_REGIONS = new Set<RegionId>([
+  'mji_mkuu',
+  'nakuru',
+  'great_rift',
+  'mount_nyota',
+  'nyika',
+  'ziwa_kubwa',
+  'bandari',
+  'northern_frontier',
+]);
+
+const VALID_FACTIONS = new Set<FactionId>([
+  'mbele_family',
+  'omondi_family',
+  'third_family_descendants',
+  'nyota_corp',
+  'liberation_front',
+  'ilmuran_people',
+  'maasai',
+  'bandari_community',
+]);
+
+const VALID_ECHO_ABILITIES = new Set<EchoAbilityId>([
+  'echo_vision',
+  'echo_pulse',
+  'echo_listening',
+  'echo_weaving',
 ]);
 
 interface StoredTtsEntry {
@@ -133,6 +173,7 @@ export function createDefaultSave(): SaveData {
     },
     discoveredStreetIds: [],
     interiorState: null,
+    echoes: createDefaultEchoesState(),
   };
 }
 
@@ -250,7 +291,7 @@ function sanitizeStoryState(raw: unknown, legacyCompletedIds: string[]): StorySt
 
   return {
     currentChapter: isFiniteNum(s.currentChapter)
-      ? Math.max(1, Math.min(4, Math.round(s.currentChapter)))
+      ? Math.max(1, Math.min(5, Math.round(s.currentChapter)))
       : 1,
     decisions,
     missionOutcomes,
@@ -402,6 +443,94 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
       ? [...new Set(obj.discoveredStreetIds.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 64))]
       : [],
     interiorState: sanitizeInteriorState(obj.interiorState),
+    echoes: sanitizeEchoesState(obj.echoes),
+  };
+}
+
+function sanitizeEchoesState(raw: unknown): EchoesState {
+  const def = createDefaultEchoesState();
+  if (!raw || typeof raw !== 'object') return def;
+  const e = raw as Partial<EchoesState>;
+  const strArr = (val: unknown, max = 250): string[] =>
+    Array.isArray(val)
+      ? [...new Set(val.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 96))].slice(0, max)
+      : [];
+
+  const unlockedRegionIds = Array.isArray(e.unlockedRegionIds)
+    ? [...new Set(e.unlockedRegionIds.filter((r): r is RegionId => VALID_REGIONS.has(r as RegionId)))]
+    : def.unlockedRegionIds;
+  if (!unlockedRegionIds.includes('mji_mkuu')) unlockedRegionIds.unshift('mji_mkuu');
+
+  const activeRegionId: RegionId =
+    typeof e.activeRegionId === 'string' && VALID_REGIONS.has(e.activeRegionId as RegionId)
+      ? (e.activeRegionId as RegionId)
+      : 'mji_mkuu';
+
+  const regionReputation = { ...def.regionReputation };
+  if (e.regionReputation && typeof e.regionReputation === 'object') {
+    for (const [k, v] of Object.entries(e.regionReputation)) {
+      if (VALID_REGIONS.has(k as RegionId) && isFiniteNum(v)) {
+        regionReputation[k as RegionId] = Math.max(-100, Math.min(100, Math.round(v)));
+      }
+    }
+  }
+
+  const factionReputation = { ...def.factionReputation };
+  if (e.factionReputation && typeof e.factionReputation === 'object') {
+    for (const [k, v] of Object.entries(e.factionReputation)) {
+      if (VALID_FACTIONS.has(k as FactionId) && isFiniteNum(v)) {
+        const clamped = Math.max(-100, Math.min(100, Math.round(v)));
+        factionReputation[k as FactionId] =
+          k === 'mbele_family' || k === 'nyota_corp' ? Math.min(-10, clamped) : clamped;
+      }
+    }
+  }
+
+  const episodeChoices: Record<string, string> = {};
+  if (e.episodeChoices && typeof e.episodeChoices === 'object' && !Array.isArray(e.episodeChoices)) {
+    for (const [k, v] of Object.entries(e.episodeChoices)) {
+      if (typeof v === 'string' && k.length <= 64 && v.length <= 64) {
+        episodeChoices[k] = v;
+      }
+    }
+  }
+
+  const unlockedEchoAbilities = Array.isArray(e.unlockedEchoAbilities)
+    ? [...new Set(e.unlockedEchoAbilities.filter((a): a is EchoAbilityId => VALID_ECHO_ABILITIES.has(a as EchoAbilityId)))]
+    : def.unlockedEchoAbilities;
+  if (!unlockedEchoAbilities.includes('echo_vision')) unlockedEchoAbilities.unshift('echo_vision');
+
+  const campPos =
+    e.campPos &&
+    typeof e.campPos === 'object' &&
+    VALID_REGIONS.has(e.campPos.regionId as RegionId) &&
+    isFiniteNum(e.campPos.x) &&
+    isFiniteNum(e.campPos.z)
+      ? { regionId: e.campPos.regionId as RegionId, x: e.campPos.x, z: e.campPos.z }
+      : null;
+
+  return {
+    activeRegionId,
+    unlockedRegionIds,
+    discoveredLocations: strArr(e.discoveredLocations, 120),
+    collectedEchoStones: strArr(e.collectedEchoStones, 200),
+    collectedGlyphs: strArr(e.collectedGlyphs, 100),
+    collectedPhotos: strArr(e.collectedPhotos, 100),
+    collectedCityLore: strArr(e.collectedCityLore, 100),
+    collectedRegionalLore: strArr(e.collectedRegionalLore, 100),
+    wovenMemories: strArr(e.wovenMemories, 100),
+    regionReputation,
+    factionReputation,
+    episodeChoices,
+    unlockedEchoAbilities,
+    echoEnergy: isFiniteNum(e.echoEnergy) ? Math.max(0, Math.min(100, e.echoEnergy)) : 100,
+    defeatedBosses: strArr(e.defeatedBosses, 20),
+    unlockedEchoVehicles: strArr(e.unlockedEchoVehicles, 20),
+    campPos,
+    completedSideQuests: strArr(e.completedSideQuests, 80),
+    martialLawActive: typeof e.martialLawActive === 'boolean' ? e.martialLawActive : false,
+    wildlifePhotographed: strArr(e.wildlifePhotographed, 60),
+    sawSeason2Teaser: typeof e.sawSeason2Teaser === 'boolean' ? e.sawSeason2Teaser : false,
   };
 }
 

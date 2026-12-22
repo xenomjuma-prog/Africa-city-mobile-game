@@ -9,6 +9,7 @@ import type {
 import {
   ACTIVE_ENTRY_MISSION_ID,
   createEchoesInitialMissions,
+  getEpisodeById,
 } from '../story/EchoesCampaign';
 import { isLegacyStoryMissionId } from '../story/LEGACY_ARCHIVED_CAMPAIGNS';
 
@@ -587,8 +588,11 @@ export class MissionSystem {
       }
     }
 
-    // Legacy campaign missions route safely to the Echoes of Mji Mkuu entry point
-    const safeActiveId = isLegacyStoryMissionId(activeId) ? ACTIVE_ENTRY_MISSION_ID : activeId;
+    // Legacy campaign missions and early placeholder route safely to ep01_arrival
+    const safeActiveId =
+      isLegacyStoryMissionId(activeId) || activeId === 'echoes_01_foundation'
+        ? ACTIVE_ENTRY_MISSION_ID
+        : activeId;
     const candidate = this.missions.find((m) => m.id === safeActiveId);
     const firstUncompletedStory = this.missions.find(
       (m) => m.category === 'story' && !this.completedMissionIds.includes(m.id) && this.isMissionUnlocked(m)
@@ -666,6 +670,36 @@ export class MissionSystem {
     const m = this.getActiveMission();
     if (!m) return null;
     return m.objectives.find((o) => !o.completed) || null;
+  }
+
+  getActiveEpisode() {
+    return getEpisodeById(this.activeMissionId) ?? null;
+  }
+
+  completeEpisode(
+    episodeId: string,
+    onMissionDone: (mission: MissionDef) => void,
+    decisions?: StoryState['decisions']
+  ): boolean {
+    const m = this.missions.find((x) => x.id === episodeId);
+    if (!m || this.completedMissionIds.includes(m.id)) return false;
+    for (const obj of m.objectives) {
+      obj.completed = true;
+    }
+    this.completedMissionIds.push(m.id);
+    const upcoming =
+      this.missions.find(
+        (x) => x.category === 'story' && !this.completedMissionIds.includes(x.id) && this.isMissionUnlocked(x)
+      ) ||
+      this.missions.find(
+        (x) => !this.completedMissionIds.includes(x.id) && this.isMissionUnlocked(x)
+      );
+    if (upcoming) {
+      this.activeMissionId = upcoming.id;
+    }
+    this.resetTimerForActiveMission(decisions);
+    onMissionDone(m);
+    return true;
   }
 
   private completeObjective(

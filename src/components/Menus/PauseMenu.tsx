@@ -834,9 +834,9 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                 {/* Campaign & World Progress Summary */}
                 <div className="grid grid-cols-3 gap-3 border-t border-white/10 pt-4 text-xs">
                   <div>
-                    <div className="text-white/50">Chapter</div>
+                    <div className="text-white/50">Act</div>
                     <div className="mt-0.5 font-mono-num text-sm font-semibold text-white">
-                      {hud.story.currentChapter}/4
+                      {hud.story.currentChapter}/5
                     </div>
                   </div>
                   <div>
@@ -866,7 +866,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   <div>
                     <div className="text-white/50">Endings</div>
                     <div className="mt-0.5 font-mono-num text-sm font-semibold text-amber-300">
-                      {hud.story.unlockedEndings.length}/3
+                      {hud.story.unlockedEndings.length}/6
                     </div>
                   </div>
                 </div>

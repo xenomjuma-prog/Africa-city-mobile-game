@@ -31,12 +31,30 @@ import {
   ACTIVE_INTRO_CUTSCENE_ID,
   CUTSCENES,
   DECISIONS,
+  ECHOES_COLLECTIBLES,
+  ECHOES_EPISODES,
   ENDINGS,
   STORY_CHAPTERS,
   buildEndingCutscene,
+  createDefaultEchoesState,
   createDefaultStoryState,
+  evaluateAvailableEnding,
+  getEpisodeById,
+  getRegionById,
   getRelationshipTier,
 } from '../story/StoryCatalog';
+import {
+  applyEpisodeChoice,
+  applyEpisodeUnlocks,
+  collectEchoItem,
+  discoverLocation,
+  getWeatherModifiers,
+  recordBossOutcome,
+  tryTriggerEchoPulse,
+  tryWeaveMemories,
+  unlockRegion,
+} from '../systems/EchoSystem';
+import { RegionManager, type RegionInteractables } from '../world/regions/RegionManager';
 import {
   MALIK_SCENE_STAGE_A,
   MALIK_SCENE_STAGE_B,
@@ -60,6 +78,7 @@ import {
   type CutsceneDef,
   type DecisionId,
   type DistrictId,
+  type EchoesState,
   type EndingId,
   type GameMode,
   type GameSettings,
@@ -77,6 +96,7 @@ import {
   type NearbyInteraction,
   type NpcId,
   type NpcMemoryEntry,
+  type RegionId,
   type SaveData,
   type StoryState,
   type VehicleType,
@@ -163,6 +183,7 @@ export class GameEngine {
   private readonly maxAniso: number;
   private readonly textures: TextureLibrary;
   private readonly collisions = new CollisionSystem();
+  private readonly emptyCollisions = new CollisionSystem();
   private readonly city: CityBuildResult;
   private readonly publicProps: PublicSpacePropsResult;
   private readonly dayNight: DayNightSystem;
@@ -177,6 +198,7 @@ export class GameEngine {
   private readonly aviation: AviationSystem;
   private readonly interiors: InteriorManager;
   private readonly missions: MissionSystem;
+  private readonly regions: RegionManager;
   private readonly anr: AnrController;
   private readonly postPipeline: PostProcessingPipeline;
   private readonly audio = new AudioEngine();
@@ -215,7 +237,18 @@ export class GameEngine {
 
   // Milestone 8: Story, Cinematic & Enterable Interior state
   private story: StoryState = createDefaultStoryState();
+  private echoes: EchoesState = createDefaultEchoesState();
   private housing: HousingState = createDefaultHousingState();
+  private regionInteractCache: RegionInteractables = {
+    collectible: null,
+    npc: null,
+    travelGate: null,
+    interior: null,
+    camp: false,
+    boss: null,
+    discoveredNow: [],
+  };
+  private weatherDamageAcc = 0;
   private npcMemory: Record<string, NpcMemoryEntry> = {};
   private activeCinematic: ActiveCinematicState | null = null;
   private activeMalikScene: {
@@ -454,6 +487,10 @@ export class GameEngine {
 
     this.missions = new MissionSystem();
     this.scene.add(this.missions.beaconGroup);
+
+    this.regions = new RegionManager();
+    this.scene.add(this.regions.group);
+    this.regions.loadRegion('mji_mkuu', this.echoes.martialLawActive, this.echoes);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.cameraRig.camera);
@@ -1209,15 +1246,17 @@ export class GameEngine {
 
   // --- Enterable 3D Building Interiors (lazy-loaded with full GPU disposal & outdoor culling) ---
   private setOutdoorVisibility(visible: boolean): void {
-    this.city.group.visible = visible;
-    this.publicProps.group.visible = visible;
-    this.vehicles.group.visible = visible;
-    this.npcs.group.visible = visible;
-    this.traffic.group.visible = visible;
-    this.airport.group.visible = visible;
-    this.railway.group.visible = visible;
-    this.matatuNetwork.group.visible = visible;
-    this.aviation.group.visible = visible;
+    const showMji = visible && this.echoes.activeRegionId === 'mji_mkuu';
+    this.city.group.visible = showMji;
+    this.publicProps.group.visible = showMji;
+    this.vehicles.group.visible = showMji;
+    this.npcs.group.visible = showMji;
+    this.traffic.group.visible = showMji;
+    this.airport.group.visible = showMji;
+    this.railway.group.visible = showMji;
+    this.matatuNetwork.group.visible = showMji;
+    this.aviation.group.visible = showMji;
+    this.regions.group.visible = visible;
   }
 
   private clearTransitionTimer(): void {
@@ -2650,13 +2689,214 @@ export class GameEngine {
       if (chDef) {
         this.callbacks.onTitleCard({
           id: `ch_${maxCh}_${Date.now()}`,
-          kicker: `CHAPTER ${maxCh}`,
+          kicker: `ACT ${maxCh}`,
           title: chDef.title,
           subtitle: chDef.subtitle,
           tone: 'chapter',
         });
       }
     }
+  }
+
+  // --- Echoes of Mji Mkuu Season 1 World & Story Systems ---
+  public travelToRegion(
+    regionId: RegionId,
+    mode: 'road' | 'ferry' | 'air' | 'echo_flashback' | 'fast_travel' = 'fast_travel',
+    spawnOverride?: { x: number; z: number }
+  ): boolean {
+    if (regionId !== 'mji_mkuu' && !this.echoes.unlockedRegionIds.includes(regionId)) {
+      unlockRegion(this.echoes, regionId);
+    }
+    if (this.activeInterior) {
+      this.exitInterior(true);
+    }
+    if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
+      this.exitActiveTransport(true);
+    }
+    if (this.vehicles.activeVehicle) {
+      this.vehicles.exitVehicle(this.collisions);
+      this.player.hiddenInCar = false;
+      this.player.ridingBike = false;
+      this.player.rig.root.rotation.order = 'XYZ';
+    }
+
+    this.echoes.activeRegionId = regionId;
+    const regionDef = this.regions.loadRegion(regionId, this.echoes.martialLawActive, this.echoes);
+    this.setOutdoorVisibility(true);
+
+    const sx = spawnOverride?.x ?? regionDef.spawn.x;
+    const sz = spawnOverride?.z ?? regionDef.spawn.z;
+    const sy = this.regions.getGroundHeight(sx, sz);
+
+    this.player.teleport(sx, sz, regionDef.spawn.yaw, sy);
+    this.dayNight.syncSkyPosition(sx, sz);
+    if (regionId === 'mji_mkuu') {
+      this.dayNight.setIndoorMode(false);
+    } else if (this.scene.fog instanceof THREE.Fog || this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.set(regionDef.fogHex);
+    }
+    this.cameraRig.snapBehind(this.player.position, this.player.yaw, false);
+    this.audio.playChime('objective');
+
+    const modeLabel =
+      mode === 'road'
+        ? 'Road Travel'
+        : mode === 'ferry'
+        ? 'Ferry Crossing'
+        : mode === 'air'
+        ? 'Regional Flight'
+        : mode === 'echo_flashback'
+        ? 'Echo Flashback'
+        : 'Fast Travel';
+    this.toast(`Arrived: ${regionDef.name}`, `${modeLabel} · ${regionDef.weatherPatternLabel}`, 'info');
+    this.triggerAutoSave();
+    this.emitHud();
+    return true;
+  }
+
+  public triggerEchoPulse(): boolean {
+    const res = tryTriggerEchoPulse(this.echoes);
+    if (!res.ok) {
+      this.toast('Echo Pulse Unavailable', res.reason, 'warn');
+      return false;
+    }
+    this.regions.triggerEchoPulse(this.player.position.x, this.player.position.y, this.player.position.z);
+    this.audio.playChime('ui');
+    // Reveal any collectibles within 42m
+    const nearbyCount = ECHOES_COLLECTIBLES.filter(
+      (c) =>
+        c.regionId === this.echoes.activeRegionId &&
+        Math.hypot(c.x - this.player.position.x, c.z - this.player.position.z) <= 42
+    ).length;
+    this.toast(
+      'Echo Pulse Sent',
+      nearbyCount > 0 ? `${nearbyCount} memory echo${nearbyCount > 1 ? 'es' : ''} resonating nearby.` : 'No uncollected echoes within range.',
+      'info'
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public collectNearbyEchoItem(): { collected: boolean; title?: string; memoryText?: string } {
+    const near = this.regionInteractCache.collectible;
+    if (!near) return { collected: false };
+    const result = collectEchoItem(this.echoes, near.item);
+    if (!result.added) return { collected: false };
+    this.regions.syncCollectibleVisibility(this.echoes);
+    this.audio.playChime('objective');
+    this.xp += 120;
+    this.level = 1 + Math.floor(this.xp / 250);
+    this.toast(result.label, near.item.memoryText, 'gold');
+    this.triggerAutoSave();
+    this.emitHud();
+    return { collected: true, title: near.item.title, memoryText: near.item.memoryText };
+  }
+
+  public interactNearbyRegionNpc(): { name: string; role: string; dialogue: string } | null {
+    const near = this.regionInteractCache.npc;
+    if (!near) return null;
+    this.audio.playChime('ui');
+    this.toast(near.npc.name, near.npc.dialogue, 'info');
+    return { name: near.npc.name, role: near.npc.role, dialogue: near.npc.dialogue };
+  }
+
+  public setupCampAndRest(): void {
+    this.player.health = 100;
+    this.player.stamina = 100;
+    this.echoes.echoEnergy = 100;
+    this.echoes.campPos = {
+      regionId: this.echoes.activeRegionId,
+      x: this.player.position.x,
+      z: this.player.position.z,
+    };
+    this.dayNight.setTime((this.dayNight.timeHours + 6) % 24);
+    this.audio.playChime('objective');
+    this.toast('Rested at Camp', 'Health, stamina, and Echo energy fully restored. Progress saved.', 'green');
+    this.triggerAutoSave();
+    this.emitHud();
+  }
+
+  public submitEpisodeChoice(episodeId: string, choiceId: string, optionId: string): boolean {
+    const res = applyEpisodeChoice(this.echoes, episodeId, choiceId, optionId);
+    if (!res.ok) return false;
+    this.audio.playChime('objective');
+    this.toast('Choice Recorded', res.effectNote ?? 'Story standing updated.', 'gold');
+    this.triggerAutoSave();
+    this.emitHud();
+    return true;
+  }
+
+  public completeActiveEpisode(episodeId?: string): boolean {
+    const id = episodeId ?? this.missions.activeMissionId;
+    const ep = getEpisodeById(id);
+    if (!ep) return false;
+    const ok = this.missions.completeEpisode(
+      id,
+      (m) => this.handleMissionComplete(m),
+      this.story.decisions
+    );
+    return ok;
+  }
+
+  public attackNearbyBoss(befriend = false): void {
+    const near = this.regionInteractCache.boss;
+    if (!near) return;
+    if (befriend && near.id === 'boss_lake_monster') {
+      recordBossOutcome(this.echoes, near.id, this.echoes.activeRegionId, true);
+      this.regions.removeBoss(near.id);
+      this.xp += 350;
+      this.audio.playChime('mission');
+      this.toast('Lake Monster Befriended', 'The ancient guardian bows and clears the path to the Drowned City.', 'green');
+      this.triggerAutoSave();
+      this.emitHud();
+      return;
+    }
+    const res = this.regions.damageBoss(near.id, 65);
+    if (!res.found) return;
+    this.audio.playBump(1.0);
+    if (res.defeated) {
+      recordBossOutcome(this.echoes, near.id, this.echoes.activeRegionId, false);
+      this.xp += 450;
+      this.currency += 2500;
+      this.audio.playChime('mission');
+      this.toast(`${res.name} Defeated`, '+KSh 2,500 · +450 XP', 'gold');
+      this.triggerAutoSave();
+    } else {
+      this.toast(`${res.name}`, `HP: ${res.hp}/${res.maxHp}`, 'warn');
+    }
+    this.emitHud();
+  }
+
+  public weaveEchoMemories(stoneIds: string[]): { ok: boolean; message: string } {
+    const res = tryWeaveMemories(this.echoes, stoneIds);
+    if (!res.ok) {
+      this.toast('Echo Weaving Failed', res.reason, 'warn');
+      return { ok: false, message: res.reason ?? 'Could not weave memories.' };
+    }
+    this.audio.playChime('mission');
+    this.toast('Memories Woven', res.memoryText, 'gold');
+    this.triggerAutoSave();
+    this.emitHud();
+    return { ok: true, message: res.memoryText ?? 'Memories woven.' };
+  }
+
+  public triggerSeasonEnding(): void {
+    const chosen = evaluateAvailableEnding(this.echoes, this.missions.completedMissionIds);
+    this.story.completedEndingId = chosen.id;
+    if (!this.story.unlockedEndings.includes(chosen.id)) {
+      this.story.unlockedEndings.push(chosen.id);
+    }
+    this.echoes.sawSeason2Teaser = true;
+    this.triggerAutoSave();
+    this.callbacks.onEndingReached(chosen.id);
+  }
+
+  public getEchoesState(): EchoesState {
+    return this.echoes;
+  }
+
+  public getRegionEpisodes() {
+    return ECHOES_EPISODES;
   }
 
   // --- Economy & Missions API ---
@@ -3065,6 +3305,9 @@ export class GameEngine {
     this.ownedOutfitIds = data.ownedOutfitIds?.length ? [...data.ownedOutfitIds] : ['starter_tee'];
     this.ownedVehicleIds = data.ownedVehicleIds?.length ? [...data.ownedVehicleIds] : ['sedan'];
     this.story = data.story ? cloneStory(data.story) : createDefaultStoryState();
+    this.echoes = data.echoes ? { ...createDefaultEchoesState(), ...data.echoes } : createDefaultEchoesState();
+    this.regions.loadRegion(this.echoes.activeRegionId, this.echoes.martialLawActive, this.echoes);
+    this.setOutdoorVisibility(!this.activeInterior);
     this.housing = data.housing
       ? {
           rentedHomeId: data.housing.rentedHomeId,
@@ -3241,6 +3484,7 @@ export class GameEngine {
       timeOfDayHours: this.dayNight.timeHours,
       settings: { ...this.settings },
       story: cloneStory(this.story),
+      echoes: { ...this.echoes },
       housing: {
         rentedHomeId: this.housing.rentedHomeId,
         paidHomeIds: [...this.housing.paidHomeIds],
@@ -3319,7 +3563,18 @@ export class GameEngine {
     });
     this.toast(`Mission Complete: ${mission.title}`, rewardText, 'gold');
 
+    const unlockNotes = applyEpisodeUnlocks(this.echoes, mission.id);
+    if (unlockNotes.length > 0) {
+      for (const note of unlockNotes) {
+        this.toast('New Unlock', note, 'info');
+      }
+      this.regions.setMartialLaw(this.echoes.martialLawActive);
+    }
+
     this.syncChapterProgress();
+    if (mission.id === 'ep25_long_way_home') {
+      this.triggerSeasonEnding();
+    }
     this.triggerAutoSave();
     this.emitHud();
   }
@@ -3704,18 +3959,64 @@ export class GameEngine {
     if (simDt > 0 && this.malikCafeApproach) {
       this.updateMalikCafeApproach(simDt);
     } else if (simDt > 0 && !inTrain && !inFlight && !inMatatu && !this.activeMalikScene) {
+      const inOuterRegion = this.echoes.activeRegionId !== 'mji_mkuu';
+      const wMod = inOuterRegion ? getWeatherModifiers(this.regions.activeWeather) : { speedMultiplier: 1, hpDrainPerSec: 0, fogMultiplier: 1, label: 'Clear' };
+      const scaledInput =
+        wMod.speedMultiplier < 1
+          ? {
+              ...this.inputState,
+              moveX: this.inputState.moveX * wMod.speedMultiplier,
+              moveY: this.inputState.moveY * wMod.speedMultiplier,
+            }
+          : this.inputState;
+
       this.player.update(
         simDt,
-        this.inputState,
+        scaledInput,
         this.cameraRig.yaw,
-        this.collisions,
+        inOuterRegion ? this.emptyCollisions : this.collisions,
         this.mode === 'dialogue' || this.mode === 'cinematic',
         (sprinting) => this.audio.playFootstep(sprinting),
         () => this.audio.playJump(),
         () => this.audio.playBump(0.45)
       );
+
+      if (inOuterRegion) {
+        const clamped = this.regions.resolveBounds(this.player.position.x, this.player.position.z);
+        const gy = this.regions.getGroundHeight(clamped.x, clamped.z);
+        this.player.position.set(clamped.x, gy, clamped.z);
+        this.player.rig.root.position.set(clamped.x, gy, clamped.z);
+        if (wMod.hpDrainPerSec > 0 && this.mode === 'playing') {
+          this.weatherDamageAcc += wMod.hpDrainPerSec * simDt;
+          if (this.weatherDamageAcc >= 1) {
+            const dmg = Math.floor(this.weatherDamageAcc);
+            this.weatherDamageAcc -= dmg;
+            this.player.health = Math.max(10, this.player.health - dmg);
+          }
+        }
+      }
     } else if (simDt > 0 && this.activeMalikScene) {
       this.updateMalikSceneSimulation(simDt);
+    }
+
+    // Update active RegionManager animations, weather particles, and Echo Pulse
+    if (simDt > 0 && !this.activeInterior) {
+      this.regions.update(simDt, this.player.position, performance.now() * 0.001);
+      if (this.echoes.echoEnergy < 100) {
+        this.echoes.echoEnergy = Math.min(100, this.echoes.echoEnergy + simDt * 3.5);
+      }
+      if (this.mode === 'playing') {
+        this.regionInteractCache = this.regions.getNearestInteractables(this.player.position, this.echoes);
+        if (this.regionInteractCache.discoveredNow.length > 0) {
+          const regionDef = getRegionById(this.echoes.activeRegionId);
+          for (const lid of this.regionInteractCache.discoveredNow) {
+            if (discoverLocation(this.echoes, lid)) {
+              const loc = regionDef.locations.find((l) => l.id === lid);
+              if (loc) this.toast('Location Discovered', `${loc.name} · ${regionDef.name}`, 'gold');
+            }
+          }
+        }
+      }
     }
 
     // 5. Vehicle, Matatu, Metro-Rail & Aviation audio + district ambient surf
@@ -4320,6 +4621,58 @@ export class GameEngine {
         this.railway.getHudState() ??
         this.matatuNetwork.getHudState() ??
         this.aviation.getHudState(),
+      activeRegionId: this.echoes.activeRegionId,
+      activeRegionName: getRegionById(this.echoes.activeRegionId).name,
+      activeRegionWeather: this.regions.activeWeather,
+      echoes: { ...this.echoes },
+      echoPulseActive: this.regions.isEchoPulseActive(),
+      nearbyCollectible: this.regionInteractCache.collectible
+        ? {
+            id: this.regionInteractCache.collectible.item.id,
+            label: this.regionInteractCache.collectible.item.title,
+            kind: this.regionInteractCache.collectible.item.kind,
+            distance: Math.round(this.regionInteractCache.collectible.distance * 10) / 10,
+          }
+        : null,
+      nearbyRegionNpc: this.regionInteractCache.npc
+        ? {
+            id: this.regionInteractCache.npc.npc.id,
+            name: this.regionInteractCache.npc.npc.name,
+            role: this.regionInteractCache.npc.npc.role,
+            dialogue: this.regionInteractCache.npc.npc.dialogue,
+            regionId: this.echoes.activeRegionId,
+            distance: Math.round(this.regionInteractCache.npc.distance * 10) / 10,
+          }
+        : null,
+      nearbyCamp: this.regionInteractCache.camp,
+      nearbyBoss: this.regionInteractCache.boss
+        ? {
+            id: this.regionInteractCache.boss.id,
+            name: this.regionInteractCache.boss.name,
+            hp: this.regionInteractCache.boss.hp,
+            maxHp: this.regionInteractCache.boss.maxHp,
+            distance: Math.round(this.regionInteractCache.boss.distance * 10) / 10,
+          }
+        : null,
+      nearbyTravelGate: this.regionInteractCache.travelGate
+        ? {
+            targetRegionId: this.regionInteractCache.travelGate.gate.targetRegionId,
+            targetName: this.regionInteractCache.travelGate.targetName,
+            mode: this.regionInteractCache.travelGate.gate.mode,
+            label: this.regionInteractCache.travelGate.gate.label,
+            distance: Math.round(this.regionInteractCache.travelGate.distance * 10) / 10,
+          }
+        : null,
+      nearbyRegionInterior: this.regionInteractCache.interior
+        ? {
+            id: this.regionInteractCache.interior.location.id,
+            name: this.regionInteractCache.interior.location.name,
+            summary:
+              this.regionInteractCache.interior.location.interiorSummary ??
+              this.regionInteractCache.interior.location.description,
+            distance: Math.round(this.regionInteractCache.interior.distance * 10) / 10,
+          }
+        : null,
     });
   }
 

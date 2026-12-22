@@ -6,8 +6,10 @@ import {
   ACTIVE_CAMPAIGN_TITLE,
   ACTIVE_DECISION_IDS,
   DECISIONS,
+  ECHOES_ENDINGS,
   ECHOES_STORY_BIBLE_STATUS,
   ENDINGS,
+  SEASON_2_TEASER_METADATA,
   getRelationshipTier,
 } from '../../game/story/StoryCatalog';
 import { NPC_CATALOG } from '../../game/npc/NpcCatalog';
@@ -27,7 +29,7 @@ const CREDIT_SECTIONS: Array<{ role: string; names: string[] }> = [
   { role: 'Created & Produced For', names: ['AFRICA CITY — Mji Mkuu Edition'] },
   {
     role: 'Official Main Campaign',
-    names: [ACTIVE_CAMPAIGN_TITLE, 'Canonical story-bible chapters pending full import'],
+    names: [ACTIVE_CAMPAIGN_TITLE, `${ACTIVE_CAMPAIGN_SUBTITLE} · 5 Acts · 25 Episodes · 8 Regions · 6 Endings`],
   },
   {
     role: 'Core Narrative Pillars',
@@ -162,16 +164,37 @@ export const EndingCreditsOverlay: React.FC<EndingCreditsOverlayProps> = ({
               {ACTIVE_CAMPAIGN_TITLE}
             </div>
             <p className="text-sm text-slate-200 mt-1.5 leading-relaxed">
-              {ECHOES_STORY_BIBLE_STATUS.fullBibleLoaded
-                ? ending?.cityImpact
-                : ECHOES_STORY_BIBLE_STATUS.missingSectionsNote}
+              {ending?.epilogueParagraphs?.[0] ??
+                ECHOES_ENDINGS.find((e) => e.id === endingId)?.description ??
+                ECHOES_STORY_BIBLE_STATUS.missingSectionsNote}
             </p>
             <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-300 font-mono">
-              <span>Missions {completedMissionCount}/{totalMissionCount}</span>
+              <span>Episodes {completedMissionCount}/{totalMissionCount}</span>
               <span>·</span>
               <span>Districts {story.visitedDistrictIds.length}/{DISTRICTS.length}</span>
               <span>·</span>
+              <span>Endings {story.unlockedEndings.length}/6</span>
+              <span>·</span>
               <span>Secrets {story.discoveredSecrets.length}/{HIDDEN_LOCATIONS.length}</span>
+            </div>
+          </div>
+
+          {/* Non-playable Season 2 Epilogue Teaser */}
+          <div className="bg-[#0e1320] border border-sky-400/25 rounded-lg p-4">
+            <div className="text-[10px] uppercase tracking-[0.24em] text-sky-300 font-bold">
+              Season 1 Epilogue · Non-Playable Teaser
+            </div>
+            <div className="font-display text-lg font-bold text-white mt-1">
+              {SEASON_2_TEASER_METADATA.title}
+            </div>
+            <p className="text-xs italic text-slate-300 mt-1">
+              Post-Credits: {SEASON_2_TEASER_METADATA.postCreditsLine}
+            </p>
+            <p className="text-xs text-slate-200 mt-1.5 leading-relaxed">
+              {SEASON_2_TEASER_METADATA.teaserLine}
+            </p>
+            <div className="mt-2 pt-2 border-t border-white/10 text-[11px] text-amber-300 font-semibold">
+              {SEASON_2_TEASER_METADATA.closingLines.join(' · ')}
             </div>
           </div>
 
@@ -182,7 +205,7 @@ export const EndingCreditsOverlay: React.FC<EndingCreditsOverlayProps> = ({
             </h2>
             {decisionIds.length === 0 ? (
               <div className="bg-[#101621] border border-white/10 rounded p-3.5 text-xs text-slate-300">
-                Branching decisions for {ACTIVE_CAMPAIGN_TITLE} will appear here when the canonical story bible is imported.
+                All 25 Episode choices and 6 canonical endings are tracked inside the Echoes Journal.
               </div>
             ) : (
               <div className="space-y-2">

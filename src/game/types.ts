@@ -49,7 +49,80 @@ export type DecisionId =
   | 'dec_saga_s1'
   | 'dec_chron_s1';
 
-export type EndingId = 'ending_people' | 'ending_empire' | 'ending_shadow';
+export type EchoesEndingId =
+  | 'ending_keepers_sacrifice'
+  | 'ending_survivor'
+  | 'ending_revolution'
+  | 'ending_reconciliation'
+  | 'ending_architects_gambit'
+  | 'ending_long_way_home';
+
+export type EndingId =
+  | EchoesEndingId
+  | 'ending_people'
+  | 'ending_empire'
+  | 'ending_shadow';
+
+export type RegionId =
+  | 'mji_mkuu'
+  | 'nakuru'
+  | 'great_rift'
+  | 'mount_nyota'
+  | 'nyika'
+  | 'ziwa_kubwa'
+  | 'bandari'
+  | 'northern_frontier';
+
+export type FactionId =
+  | 'mbele_family'
+  | 'omondi_family'
+  | 'third_family_descendants'
+  | 'nyota_corp'
+  | 'liberation_front'
+  | 'ilmuran_people'
+  | 'maasai'
+  | 'bandari_community';
+
+export type EchoAbilityId =
+  | 'echo_vision'
+  | 'echo_pulse'
+  | 'echo_listening'
+  | 'echo_weaving';
+
+export type RegionalWeatherId =
+  | 'clear'
+  | 'rain'
+  | 'fog'
+  | 'sandstorm'
+  | 'blizzard'
+  | 'thunderstorm'
+  | 'monsoon'
+  | 'ash';
+
+export interface EchoesState {
+  activeRegionId: RegionId;
+  unlockedRegionIds: RegionId[];
+  discoveredLocations: string[];
+  collectedEchoStones: string[];
+  collectedGlyphs: string[];
+  collectedPhotos: string[];
+  collectedCityLore: string[];
+  collectedRegionalLore: string[];
+  wovenMemories: string[];
+  regionReputation: Record<RegionId, number>;
+  factionReputation: Record<FactionId, number>;
+  episodeChoices: Record<string, string>;
+  unlockedEchoAbilities: EchoAbilityId[];
+  echoEnergy: number;
+  defeatedBosses: string[];
+  unlockedEchoVehicles: string[];
+  campPos: { regionId: RegionId; x: number; z: number } | null;
+  completedSideQuests: string[];
+  martialLawActive: boolean;
+  wildlifePhotographed: string[];
+  /** Non-playable flag noting player completed Season 1 & saw Season 2 teaser epilogue */
+  sawSeason2Teaser?: boolean;
+}
 
 export type MissionCategory = 'story' | 'side';
 export type MissionStyle =
@@ -521,6 +594,7 @@ export interface SaveData {
     z: number;
     yaw: number;
   } | null;
+  echoes?: EchoesState;
 }
 
 export interface MiniMapEntity {
@@ -685,6 +759,17 @@ export interface HudSnapshot {
   isSoftwareGl: boolean;
   diagnostics?: EngineDiagnosticsSnapshot;
   transport: TransportHudState | null;
+  activeRegionId?: RegionId;
+  activeRegionName?: string;
+  activeRegionWeather?: RegionalWeatherId;
+  echoes?: EchoesState;
+  echoPulseActive?: boolean;
+  nearbyCollectible?: { id: string; label: string; kind: string; distance: number } | null;
+  nearbyRegionNpc?: { id: string; name: string; role: string; dialogue: string; regionId: RegionId; distance: number } | null;
+  nearbyCamp?: boolean;
+  nearbyBoss?: { id: string; name: string; hp: number; maxHp: number; distance: number } | null;
+  nearbyTravelGate?: { targetRegionId: RegionId; targetName: string; mode: 'road' | 'ferry' | 'air' | 'echo_flashback'; label: string; distance: number } | null;
+  nearbyRegionInterior?: { id: string; name: string; summary: string; distance: number } | null;
 }
 
 export interface EngineDiagnosticsSnapshot {

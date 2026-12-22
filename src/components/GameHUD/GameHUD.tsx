@@ -5,7 +5,9 @@ import {
   BusFront,
   Clock,
   CloudRain,
+  Compass,
   DoorOpen,
+  Flame,
   Home,
   MapPin,
   Menu,
@@ -13,6 +15,7 @@ import {
   Plane,
   RotateCw,
   ShoppingBag,
+  Sparkles,
   Sun,
   Sunset,
   TrainFront,
@@ -108,6 +111,15 @@ interface GameHUDProps {
   onExitTransport: () => void;
   onOpenHousing: () => void;
   onOpenPause: (tab?: PauseTab) => void;
+  onOpenAtlas?: () => void;
+  onOpenJournal?: () => void;
+  onTriggerEchoPulse?: () => void;
+  onCollectEchoItem?: () => void;
+  onTalkRegionNpc?: () => void;
+  onEnterRegionInterior?: () => void;
+  onSetupCamp?: () => void;
+  onUseTravelGate?: () => void;
+  onBossAction?: (befriend?: boolean) => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -141,6 +153,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onExitTransport,
   onOpenHousing,
   onOpenPause,
+  onOpenAtlas,
+  onOpenJournal,
+  onTriggerEchoPulse,
+  onCollectEchoItem,
+  onTalkRegionNpc,
+  onEnterRegionInterior,
+  onSetupCamp,
+  onUseTravelGate,
+  onBossAction,
 }) => {
   const [hideRotateHint, setHideRotateHint] = useState(false);
   const showTouch = settings.showTouchControls !== 'hidden';
@@ -228,7 +249,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="flex items-center gap-2 px-1 text-[11px] text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
               <MapPin className="h-3 w-3 text-[#e59a24] shrink-0" />
               <span className="truncate">
-                {hud.activeInteriorName ? `${hud.activeInteriorName} · Indoors` : hud.districtName}
+                {hud.activeInteriorName
+                  ? `${hud.activeInteriorName} · Indoors`
+                  : hud.activeRegionId && hud.activeRegionId !== 'mji_mkuu'
+                  ? `${hud.activeRegionName} · ${hud.activeRegionWeather ?? 'clear'}`
+                  : hud.districtName}
               </span>
             </div>
 
@@ -243,7 +268,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             )}
 
-            {!hud.housing.rentedHomeId && hud.activeMission?.id === 'echoes_01_foundation' && (
+            {!hud.housing.rentedHomeId && hud.activeMission?.id === 'ep02_place_to_call_home' && (
               <button
                 type="button"
                 onClick={onOpenHousing}
@@ -252,6 +277,77 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <Home className="h-3.5 w-3.5" />
                 <span>Open Housing Board</span>
               </button>
+            )}
+
+            {/* Contextual regional Echoes interactables */}
+            {hud.nearbyCollectible && onCollectEchoItem && (
+              <button
+                type="button"
+                onClick={onCollectEchoItem}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-sky-400/70 bg-sky-950/60 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:border-sky-300 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Collect {hud.nearbyCollectible.label}</span>
+              </button>
+            )}
+            {hud.nearbyRegionNpc && onTalkRegionNpc && (
+              <button
+                type="button"
+                onClick={onTalkRegionNpc}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-amber-400/60 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:border-amber-300 cursor-pointer"
+              >
+                <span>Talk: {hud.nearbyRegionNpc.name}</span>
+              </button>
+            )}
+            {hud.nearbyRegionInterior && onEnterRegionInterior && (
+              <button
+                type="button"
+                onClick={onEnterRegionInterior}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-emerald-400/60 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:border-emerald-300 cursor-pointer"
+              >
+                <DoorOpen className="h-3.5 w-3.5" />
+                <span>Enter {hud.nearbyRegionInterior.name}</span>
+              </button>
+            )}
+            {hud.nearbyCamp && onSetupCamp && (
+              <button
+                type="button"
+                onClick={onSetupCamp}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-orange-400/60 px-2.5 py-1 text-[11px] font-semibold text-orange-200 hover:border-orange-300 cursor-pointer"
+              >
+                <Flame className="h-3.5 w-3.5" />
+                <span>Rest &amp; Save at Camp</span>
+              </button>
+            )}
+            {hud.nearbyTravelGate && onUseTravelGate && (
+              <button
+                type="button"
+                onClick={onUseTravelGate}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-fuchsia-400/60 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200 hover:border-fuchsia-300 cursor-pointer"
+              >
+                <Compass className="h-3.5 w-3.5" />
+                <span>{hud.nearbyTravelGate.label}</span>
+              </button>
+            )}
+            {hud.nearbyBoss && onBossAction && (
+              <div className="pointer-events-auto flex items-center gap-1.5 mt-0.5">
+                <button
+                  type="button"
+                  onClick={() => onBossAction(false)}
+                  className="game-surface flex items-center gap-1 rounded-md border-red-400/70 bg-red-950/60 px-2.5 py-1 text-[11px] font-semibold text-red-200 hover:border-red-300 cursor-pointer"
+                >
+                  <span>Strike {hud.nearbyBoss.name} ({hud.nearbyBoss.hp})</span>
+                </button>
+                {hud.nearbyBoss.id === 'boss_lake_monster' && (
+                  <button
+                    type="button"
+                    onClick={() => onBossAction(true)}
+                    className="game-surface rounded-md border-teal-400/70 bg-teal-950/60 px-2.5 py-1 text-[11px] font-semibold text-teal-200 cursor-pointer"
+                  >
+                    Befriend
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -274,11 +370,35 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </span>
             </div>
 
+            {onTriggerEchoPulse && (
+              <button
+                type="button"
+                onClick={onTriggerEchoPulse}
+                aria-label="Echo Pulse"
+                title="Echo Pulse (20 Echo Energy)"
+                className="pointer-events-auto game-surface flex h-9 w-9 items-center justify-center rounded-lg text-sky-300 hover:border-sky-400/70 hover:text-sky-200 transition-colors cursor-pointer"
+              >
+                <Sparkles className="h-4 w-4" />
+              </button>
+            )}
+
+            {onOpenAtlas && (
+              <button
+                type="button"
+                onClick={onOpenAtlas}
+                aria-label="Open World Atlas"
+                title="World Atlas (8 Regions)"
+                className="pointer-events-auto game-surface flex h-9 w-9 items-center justify-center rounded-lg text-[#f3b444] hover:border-[#e59a24]/70 transition-colors cursor-pointer"
+              >
+                <Compass className="h-4 w-4" />
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => onOpenPause('story')}
-              aria-label="Open Story Journal"
-              title="Story Journal"
+              onClick={() => (onOpenJournal ? onOpenJournal() : onOpenPause('story'))}
+              aria-label="Open Echoes Journal"
+              title="Echoes Journal (25 Episodes · 6 Endings)"
               className="pointer-events-auto game-surface flex h-9 w-9 items-center justify-center rounded-lg text-white/90 hover:border-[#e59a24]/60 hover:text-[#f3b444] transition-colors cursor-pointer"
             >
               <BookOpen className="h-4 w-4" />

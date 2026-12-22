@@ -19,10 +19,25 @@ import {
   ACTIVE_ENDING_IDS,
   ACTIVE_ENTRY_MISSION_ID,
   ACTIVE_INTRO_CUTSCENE_ID,
+  ECHOES_ABILITIES,
+  ECHOES_ACTS,
   ECHOES_CANON_ELEMENTS,
   ECHOES_CHAPTERS,
+  ECHOES_COLLECTIBLES,
   ECHOES_CUTSCENES,
+  ECHOES_ENDINGS,
+  ECHOES_EPISODES,
+  ECHOES_FACTIONS,
+  ECHOES_OPTIONAL_BOSSES,
+  ECHOES_REGIONS,
   ECHOES_STORY_BIBLE_STATUS,
+  ECHOES_VEHICLES,
+  SEASON_2_TEASER_METADATA,
+  STORY_BIBLE_META,
+  createDefaultEchoesState,
+  evaluateAvailableEnding,
+  getEpisodeById,
+  getRegionById,
   type ActiveChapterDef,
 } from './EchoesCampaign';
 import {
@@ -38,7 +53,7 @@ import {
   type ArchivedSeasonDef,
 } from './LEGACY_ARCHIVED_CAMPAIGNS';
 
-// Re-export sole active campaign identity & canonical foundation
+// Re-export sole active campaign identity & canonical Story Bible v2.0 foundation
 export {
   ACTIVE_CAMPAIGN,
   ACTIVE_CAMPAIGN_ID,
@@ -51,28 +66,45 @@ export {
   ACTIVE_ENDING_IDS,
   ACTIVE_ENTRY_MISSION_ID,
   ACTIVE_INTRO_CUTSCENE_ID,
+  ECHOES_ABILITIES,
+  ECHOES_ACTS,
   ECHOES_CANON_ELEMENTS,
   ECHOES_CHAPTERS,
+  ECHOES_COLLECTIBLES,
+  ECHOES_ENDINGS,
+  ECHOES_EPISODES,
+  ECHOES_FACTIONS,
+  ECHOES_OPTIONAL_BOSSES,
+  ECHOES_REGIONS,
   ECHOES_STORY_BIBLE_STATUS,
+  ECHOES_VEHICLES,
+  SEASON_2_TEASER_METADATA,
+  STORY_BIBLE_META,
+  createDefaultEchoesState,
+  evaluateAvailableEnding,
+  getEpisodeById,
+  getRegionById,
   type ActiveChapterDef,
 };
 
 // Re-export archived campaign registry strictly for backup verification & save recovery
 export { LEGACY_ARCHIVED_CAMPAIGNS, LEGACY_ARCHIVE_MANIFEST };
 
-/** Sole active campaign chapters (ECHOES OF MJI MKUU — THE JUMA CHRONICLES). */
+/** Sole active campaign chapters (5 Acts of ECHOES OF MJI MKUU Season 1). */
 export const STORY_CHAPTERS: ActiveChapterDef[] = ECHOES_CHAPTERS;
 
 /** Sole active campaign cutscenes. Legacy cutscenes live strictly inside LegacyArchivedCampaigns. */
 export const CUTSCENES: Record<string, CutsceneDef> = ECHOES_CUTSCENES;
 
 /**
- * Backward-compatible decision/ending lookup maps preserved strictly for legacy save
- * deserialization and AFI memory migration. Active campaign UI reads ACTIVE_DECISION_IDS
- * and ACTIVE_ENDING_IDS (empty until canonical Echoes story bible sections are supplied).
+ * Decision/ending lookup maps combining active Echoes endings with archived legacy
+ * IDs strictly for backward-compatible save deserialization.
  */
 export const DECISIONS: Record<DecisionId, DecisionDef> = LEGACY_ARCHIVED_DECISIONS;
-export const ENDINGS: Record<EndingId, EndingDef> = LEGACY_ARCHIVED_ENDINGS;
+export const ENDINGS: Record<EndingId, EndingDef> = {
+  ...LEGACY_ARCHIVED_ENDINGS,
+  ...(ACTIVE_ENDINGS as Record<string, EndingDef>),
+};
 
 export function createDefaultRelationships(): Record<NpcId, number> {
   return {
@@ -110,6 +142,7 @@ export function createDefaultStoryState(): StoryState {
     unlockedEndings: [],
     storyFlags: {
       activeCampaignId: ACTIVE_CAMPAIGN_ID,
+      storyBibleVersion: STORY_BIBLE_META.version,
     },
   };
 }
@@ -141,12 +174,13 @@ export function buildEndingCutscene(endingId: EndingId): CutsceneDef {
         speaker: 'Narrator',
         speakerId: 'narrator',
         text: def?.epilogueParagraphs?.[0] ?? 'The story of Mji Mkuu continues.',
+        swahiliTag: 'Mji Mkuu Ni Yetu Sote',
         cameraMode: 'skyline',
         camPos: { x: 24, y: 28, z: 24 },
         camPanTo: { x: -12, y: 24, z: -8 },
         camLook: { x: -34, y: 20, z: -34 },
         fov: 48,
-        durationSec: 6.0,
+        durationSec: 6.5,
         timeOfDayHint: 6.9,
         titleCard: {
           kicker: ACTIVE_CAMPAIGN_SHORT_TITLE,
@@ -154,6 +188,24 @@ export function buildEndingCutscene(endingId: EndingId): CutsceneDef {
           subtitle: def?.tagline ?? '',
         },
         sting: 'ending',
+      },
+      {
+        id: `${endingId}_s2`,
+        speaker: 'Juma',
+        speakerId: 'juma',
+        text: SEASON_2_TEASER_METADATA.postCreditsLine,
+        cameraMode: 'pan',
+        camPos: { x: 0, y: 12, z: 22 },
+        camPanTo: { x: 0, y: 8, z: 8 },
+        camLook: { x: 0, y: 4, z: -4 },
+        fov: 44,
+        durationSec: 4.5,
+        timeOfDayHint: 20.5,
+        titleCard: {
+          kicker: 'END OF SEASON 1',
+          title: 'Mji Mkuu Ni Yetu Sote',
+          subtitle: 'Mji Mkuu Belongs to Us All',
+        },
       },
     ],
   };

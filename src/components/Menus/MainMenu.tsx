@@ -80,7 +80,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           AFRICA CITY
         </h1>
         <p className="mt-4 max-w-md text-sm sm:text-base text-white/85 leading-relaxed">
-          Enter Mji Mkuu under the official campaign — <strong>{ACTIVE_CAMPAIGN_TITLE}</strong>. Explore all 10 districts, drive customized Nganyas, ride Metro-Rail and aircraft, step inside city buildings, and step into Juma’s investigation surrounding the Mji Accord, the erased Third Family, the Echo Stones, and David &ldquo;Mzee&rdquo; Wanjiru’s disappearance.
+          Play <strong>{ACTIVE_CAMPAIGN_TITLE}</strong> ({ACTIVE_CAMPAIGN_SUBTITLE}) — 5 Acts, 25 Episodes, 8 explorable regions, 8 factions, and 6 endings. Explore Mji Mkuu’s 10 districts, Nakuru, the Great Rift, Mount Nyota, the Nyika, Ziwa Kubwa, Bandari, and the Northern Frontier flashback.
         </p>
 
         {isLegacySave && (

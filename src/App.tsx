@@ -17,6 +17,11 @@ import { useAppUpdate, UpdateBanner } from './hooks/useAppUpdate';
 const CharacterShowcaseModal = lazy(
   () => import('./components/Showcase/CharacterShowcaseModal'),
 );
+import { WorldAtlasModal } from './components/Echoes/WorldAtlasModal';
+import { MemoryJournalModal } from './components/Echoes/MemoryJournalModal';
+import { EpisodeChoiceModal } from './components/Echoes/EpisodeChoiceModal';
+import { RegionInteriorModal } from './components/Echoes/RegionInteriorModal';
+import type { EpisodeDef } from './game/story/EchoesBibleData';
 import {
   DEFAULT_SETTINGS,
   type ActiveCinematicState,
@@ -74,6 +79,14 @@ export default function App() {
   const [malikSceneState, setMalikSceneState] = useState<ActiveMalikSceneState | null>(null);
   const [housingModalOpen, setHousingModalOpen] = useState(false);
   const [housingRequired, setHousingRequired] = useState(false);
+  const [atlasOpen, setAtlasOpen] = useState(false);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [activeChoiceEpisode, setActiveChoiceEpisode] = useState<EpisodeDef | null>(null);
+  const [activeRegionInterior, setActiveRegionInterior] = useState<{
+    id: string;
+    name: string;
+    summary: string;
+  } | null>(null);
   const [titleCard, setTitleCard] = useState<MissionTitleCard | null>(null);
   const [activeEndingId, setActiveEndingId] = useState<EndingId | null>(null);
   const [interiorFading, setInteriorFading] = useState(false);
@@ -538,6 +551,30 @@ export default function App() {
           onExitTransport={() => engineRef.current?.exitActiveTransport()}
           onOpenHousing={() => engineRef.current?.openHousingFinder()}
           onOpenPause={handleOpenPause}
+          onOpenAtlas={() => setAtlasOpen(true)}
+          onOpenJournal={() => setJournalOpen(true)}
+          onTriggerEchoPulse={() => engineRef.current?.triggerEchoPulse()}
+          onCollectEchoItem={() => engineRef.current?.collectNearbyEchoItem()}
+          onTalkRegionNpc={() => engineRef.current?.interactNearbyRegionNpc()}
+          onEnterRegionInterior={() => {
+            if (hud.nearbyRegionInterior) {
+              setActiveRegionInterior({
+                id: hud.nearbyRegionInterior.id,
+                name: hud.nearbyRegionInterior.name,
+                summary: hud.nearbyRegionInterior.summary,
+              });
+            }
+          }}
+          onSetupCamp={() => engineRef.current?.setupCampAndRest()}
+          onUseTravelGate={() => {
+            if (hud.nearbyTravelGate) {
+              engineRef.current?.travelToRegion(
+                hud.nearbyTravelGate.targetRegionId,
+                hud.nearbyTravelGate.mode
+              );
+            }
+          }}
+          onBossAction={(befriend) => engineRef.current?.attackNearbyBoss(befriend)}
         />
       )}
 
@@ -677,6 +714,73 @@ export default function App() {
         <EngineDiagnosticsPanel
           hud={hud}
           onClose={() => handleUpdateSettings({ ...settings, showDiagnosticsPanel: false })}
+        />
+      )}
+
+      {/* Echoes of Mji Mkuu — Season 1 World Atlas (8 Regions) */}
+      {atlasOpen && hud?.echoes && (
+        <WorldAtlasModal
+          echoes={hud.echoes}
+          onTravel={(regionId, travelMode, spawn) => {
+            engineRef.current?.travelToRegion(regionId, travelMode, spawn);
+          }}
+          onClose={() => setAtlasOpen(false)}
+        />
+      )}
+
+      {/* Echoes of Mji Mkuu — Memory & Episode Journal (5 Acts, 25 Episodes, 6 Endings) */}
+      {journalOpen && hud?.echoes && (
+        <MemoryJournalModal
+          echoes={hud.echoes}
+          activeMissionId={hud.activeMission?.id ?? 'ep01_arrival'}
+          completedMissionIds={hud.completedMissionIds}
+          onSelectEpisode={(ep) => {
+            engineRef.current?.selectMission(ep.id);
+            if (ep.regionId !== hud.activeRegionId) {
+              engineRef.current?.travelToRegion(ep.regionId, ep.regionId === 'northern_frontier' ? 'echo_flashback' : 'fast_travel', ep.targetPos);
+            }
+          }}
+          onTriggerEpisodeChoice={(ep) => {
+            if (ep.keyChoice) {
+              setJournalOpen(false);
+              setActiveChoiceEpisode(ep);
+            }
+          }}
+          onCompleteEpisode={(ep) => {
+            engineRef.current?.completeActiveEpisode(ep.id);
+          }}
+          onWeaveMemories={(ids) =>
+            engineRef.current?.weaveEchoMemories(ids) ?? { ok: false, message: 'Engine unavailable.' }
+          }
+          onClose={() => setJournalOpen(false)}
+        />
+      )}
+
+      {/* Canonical Episode Branching Choice Modal */}
+      {activeChoiceEpisode && hud?.echoes && activeChoiceEpisode.keyChoice && (
+        <EpisodeChoiceModal
+          episode={activeChoiceEpisode}
+          selectedOptionId={hud.echoes.episodeChoices[activeChoiceEpisode.keyChoice.id] ?? null}
+          onChoose={(optId) => {
+            engineRef.current?.submitEpisodeChoice(
+              activeChoiceEpisode.id,
+              activeChoiceEpisode.keyChoice!.id,
+              optId
+            );
+          }}
+          onClose={() => setActiveChoiceEpisode(null)}
+        />
+      )}
+
+      {/* Regional Interior View Modal */}
+      {activeRegionInterior && hud && (
+        <RegionInteriorModal
+          name={activeRegionInterior.name}
+          summary={activeRegionInterior.summary}
+          hasNearbyCollectible={Boolean(hud.nearbyCollectible)}
+          onPulseInside={() => engineRef.current?.triggerEchoPulse()}
+          onCollectNearby={() => engineRef.current?.collectNearbyEchoItem()}
+          onClose={() => setActiveRegionInterior(null)}
         />
       )}
     </div>
