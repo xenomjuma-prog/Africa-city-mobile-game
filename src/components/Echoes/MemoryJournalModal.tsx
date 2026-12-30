@@ -38,11 +38,29 @@ export const MemoryJournalModal: React.FC<MemoryJournalModalProps> = ({
   const [tab, setTab] = useState<JournalTab>('episodes');
   const [selectedWeave, setSelectedWeave] = useState<string[]>([]);
   const [weaveMsg, setWeaveMsg] = useState<string | null>(null);
+  const [archiveFilter, setArchiveFilter] = useState<'glyph' | 'photo' | 'city_lore' | 'regional_lore'>('glyph');
 
   const collectedStones = ECHOES_COLLECTIBLES.filter(
     (c) => c.kind === 'echo_stone' && echoes.collectedEchoStones.includes(c.id)
   );
   const allStonesCount = ECHOES_COLLECTIBLES.filter((c) => c.kind === 'echo_stone').length;
+  const allGlyphsCount = ECHOES_COLLECTIBLES.filter((c) => c.kind === 'glyph').length;
+  const allPhotosCount = ECHOES_COLLECTIBLES.filter((c) => c.kind === 'photo').length;
+  const allCityLoreCount = ECHOES_COLLECTIBLES.filter((c) => c.kind === 'city_lore').length;
+  const allRegionalLoreCount = ECHOES_COLLECTIBLES.filter((c) => c.kind === 'regional_lore').length;
+  const archiveItems = ECHOES_COLLECTIBLES.filter((c) => {
+    if (c.kind !== archiveFilter) return false;
+    if (c.kind === 'glyph') return echoes.collectedGlyphs.includes(c.id);
+    if (c.kind === 'photo') return echoes.collectedPhotos.includes(c.id);
+    if (c.kind === 'city_lore') return echoes.collectedCityLore.includes(c.id);
+    return echoes.collectedRegionalLore.includes(c.id);
+  });
+  const totalCollectedAll =
+    echoes.collectedEchoStones.length +
+    echoes.collectedGlyphs.length +
+    echoes.collectedPhotos.length +
+    echoes.collectedCityLore.length +
+    echoes.collectedRegionalLore.length;
   const availableEnding = evaluateAvailableEnding(echoes, completedMissionIds);
 
   const toggleWeave = (id: string) => {
@@ -67,7 +85,7 @@ export const MemoryJournalModal: React.FC<MemoryJournalModalProps> = ({
               Echoes of Mji Mkuu — Season 1 Journal
             </h2>
             <p className="text-[11px] text-white/60">
-              5 Acts · 25 Episodes · {echoes.collectedEchoStones.length}/{allStonesCount} Echo Stones · Echo Energy {Math.floor(echoes.echoEnergy)}/100
+              5 Acts · 25 Episodes · {totalCollectedAll}/{ECHOES_COLLECTIBLES.length} Discoveries ({echoes.collectedEchoStones.length}/{allStonesCount} Stones) · Echo Energy {Math.floor(echoes.echoEnergy)}/100
             </p>
           </div>
           <button
@@ -249,22 +267,72 @@ export const MemoryJournalModal: React.FC<MemoryJournalModalProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-white/10 text-xs">
-                <div className="rounded bg-white/5 p-2.5">
-                  <div className="text-white/50 text-[10px]">Glyphs</div>
-                  <div className="font-mono font-bold text-amber-300">{echoes.collectedGlyphs.length}</div>
-                </div>
-                <div className="rounded bg-white/5 p-2.5">
-                  <div className="text-white/50 text-[10px]">Photos</div>
-                  <div className="font-mono font-bold text-pink-300">{echoes.collectedPhotos.length}</div>
-                </div>
-                <div className="rounded bg-white/5 p-2.5">
-                  <div className="text-white/50 text-[10px]">City Lore</div>
-                  <div className="font-mono font-bold text-emerald-300">{echoes.collectedCityLore.length}</div>
-                </div>
-                <div className="rounded bg-white/5 p-2.5">
-                  <div className="text-white/50 text-[10px]">Regional Lore</div>
-                  <div className="font-mono font-bold text-violet-300">{echoes.collectedRegionalLore.length}</div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setArchiveFilter('glyph')}
+                  className={`rounded p-2.5 text-left border cursor-pointer ${
+                    archiveFilter === 'glyph' ? 'border-amber-400/70 bg-amber-950/30' : 'border-transparent bg-white/5'
+                  }`}
+                >
+                  <div className="text-white/55 text-[10px]">Third Family Glyphs</div>
+                  <div className="font-mono font-bold text-amber-300">
+                    {echoes.collectedGlyphs.length}/{allGlyphsCount}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArchiveFilter('photo')}
+                  className={`rounded p-2.5 text-left border cursor-pointer ${
+                    archiveFilter === 'photo' ? 'border-pink-400/70 bg-pink-950/30' : 'border-transparent bg-white/5'
+                  }`}
+                >
+                  <div className="text-white/55 text-[10px]">Historical Photos</div>
+                  <div className="font-mono font-bold text-pink-300">
+                    {echoes.collectedPhotos.length}/{allPhotosCount}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArchiveFilter('city_lore')}
+                  className={`rounded p-2.5 text-left border cursor-pointer ${
+                    archiveFilter === 'city_lore' ? 'border-emerald-400/70 bg-emerald-950/30' : 'border-transparent bg-white/5'
+                  }`}
+                >
+                  <div className="text-white/55 text-[10px]">City Lore Docs</div>
+                  <div className="font-mono font-bold text-emerald-300">
+                    {echoes.collectedCityLore.length}/{allCityLoreCount}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArchiveFilter('regional_lore')}
+                  className={`rounded p-2.5 text-left border cursor-pointer ${
+                    archiveFilter === 'regional_lore' ? 'border-violet-400/70 bg-violet-950/30' : 'border-transparent bg-white/5'
+                  }`}
+                >
+                  <div className="text-white/55 text-[10px]">Regional Lore Docs</div>
+                  <div className="font-mono font-bold text-violet-300">
+                    {echoes.collectedRegionalLore.length}/{allRegionalLoreCount}
+                  </div>
+                </button>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {archiveItems.length === 0 ? (
+                  <p className="text-[11px] text-white/50 col-span-2">
+                    No entries discovered in this category yet. Explore all 8 regions and enter key buildings to uncover hidden records.
+                  </p>
+                ) : (
+                  archiveItems.map((entry) => (
+                    <div key={entry.id} className="rounded-lg border border-white/10 bg-[#131a25] p-3">
+                      <div className="flex items-center justify-between text-xs font-bold text-white">
+                        <span>{entry.title}</span>
+                        <span className="text-[10px] text-white/45 uppercase">{entry.regionId}</span>
+                      </div>
+                      <p className="text-[11px] text-white/70 mt-1">{entry.memoryText}</p>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}

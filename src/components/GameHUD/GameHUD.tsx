@@ -117,6 +117,7 @@ interface GameHUDProps {
   onCollectEchoItem?: () => void;
   onTalkRegionNpc?: () => void;
   onEnterRegionInterior?: () => void;
+  onInteractRegionalInteriorProp?: () => void;
   onSetupCamp?: () => void;
   onUseTravelGate?: () => void;
   onBossAction?: (befriend?: boolean) => void;
@@ -159,6 +160,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onCollectEchoItem,
   onTalkRegionNpc,
   onEnterRegionInterior,
+  onInteractRegionalInteriorProp,
   onSetupCamp,
   onUseTravelGate,
   onBossAction,
@@ -307,6 +309,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               >
                 <DoorOpen className="h-3.5 w-3.5" />
                 <span>Enter {hud.nearbyRegionInterior.name}</span>
+              </button>
+            )}
+            {hud.nearbyRegionalInteriorProp && onInteractRegionalInteriorProp && (
+              <button
+                type="button"
+                onClick={onInteractRegionalInteriorProp}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-sky-400/70 px-2.5 py-1 text-[11px] font-semibold text-sky-100 hover:border-sky-300 cursor-pointer"
+              >
+                <span>{hud.nearbyRegionalInteriorProp.label}</span>
               </button>
             )}
             {hud.nearbyCamp && onSetupCamp && (

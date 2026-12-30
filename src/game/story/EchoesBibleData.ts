@@ -20,6 +20,7 @@ import type {
   RegionId,
   RegionalWeatherId,
 } from '../types';
+import { EXTRA_ECHOES_COLLECTIBLES } from './EchoesExtraCollectibles';
 
 export const STORY_BIBLE_META = {
   title: 'ECHOES OF MJI MKUU — THE JUMA CHRONICLES',
@@ -1523,6 +1524,7 @@ export const ECHOES_COLLECTIBLES: readonly RegionalCollectibleDef[] = [
   { id: 'es_nf_mbele_camp', regionId: 'northern_frontier', kind: 'echo_stone', title: 'Mbele Camp Echo', memoryText: 'General Mbele issuing the erasure order thirty years ago.', x: -74, z: -34 },
   { id: 'es_nf_mass_grave', regionId: 'northern_frontier', kind: 'echo_stone', title: 'The Betrayed (Mass Grave)', memoryText: 'The stones are the bones—dozens of faint voices refusing to fade.', x: 74, z: -42 },
   { id: 'gl_nf_testament', regionId: 'northern_frontier', kind: 'glyph', title: 'Testament Final Glyph', memoryText: 'The final seal of the Third Family.', x: -4, z: -92 },
+  ...EXTRA_ECHOES_COLLECTIBLES,
 ] as const;
 
 export function createDefaultEchoesState(): EchoesState {

@@ -1,5 +1,6 @@
-import type { DistrictId, GameSettings, InteriorCategory, TimePeriod, VehicleType, WeatherMode } from '../types';
+import type { DistrictId, GameSettings, InteriorCategory, RegionId, RegionalWeatherId, TimePeriod, VehicleType, WeatherMode } from '../types';
 import type { CrowdSoundProfile } from '../npc/CrowdPopulationSystem';
+import type { RegionalInteriorAmbience } from '../world/regions/RegionalInteriorManager';
 
 export type MusicMood = 'none' | 'warm' | 'tension' | 'mystery' | 'triumph' | 'coastal';
 export type StingKind = 'intro' | 'chapter' | 'twist' | 'decision' | 'ending' | 'discovery';
@@ -457,6 +458,62 @@ export class AudioEngine {
     }
   }
 
+  setRegionalAmbience(regionId: RegionId, weather: RegionalWeatherId): void {
+    if (!this.ctx || !this.ambientFilter || !this.ambientGain) return;
+    const now = this.ctx.currentTime;
+    const duckScale = this.voiceDucked ? 0.35 : 1.0;
+    let hz = 320;
+    let gain = 0.14;
+    let surfDepth = 0;
+
+    switch (regionId) {
+      case 'bandari':
+        hz = weather === 'monsoon' ? 680 : 520;
+        gain = weather === 'monsoon' ? 0.24 : 0.19;
+        surfDepth = weather === 'monsoon' ? 190 : 150;
+        break;
+      case 'ziwa_kubwa':
+        hz = weather === 'rain' ? 560 : 410;
+        gain = weather === 'rain' ? 0.21 : 0.15;
+        surfDepth = 85;
+        break;
+      case 'mount_nyota':
+        hz = weather === 'blizzard' ? 760 : 470;
+        gain = weather === 'blizzard' ? 0.25 : 0.16;
+        surfDepth = weather === 'blizzard' ? 120 : 45;
+        break;
+      case 'great_rift':
+        hz = weather === 'sandstorm' ? 640 : 380;
+        gain = weather === 'sandstorm' ? 0.23 : 0.13;
+        surfDepth = weather === 'sandstorm' ? 95 : 25;
+        break;
+      case 'nyika':
+        hz = weather === 'thunderstorm' ? 590 : 350;
+        gain = weather === 'thunderstorm' ? 0.22 : 0.13;
+        surfDepth = 20;
+        break;
+      case 'nakuru':
+        hz = weather === 'fog' ? 250 : 300;
+        gain = 0.115;
+        surfDepth = 30;
+        break;
+      case 'northern_frontier':
+        hz = 195;
+        gain = 0.175;
+        surfDepth = 18;
+        break;
+      default:
+        hz = 320;
+        gain = 0.14;
+        surfDepth = 0;
+        break;
+    }
+
+    this.ambientFilter.frequency.setTargetAtTime(hz, now, 0.85);
+    this.ambientGain.gain.setTargetAtTime(this.ambientVol * gain * duckScale, now, 0.85);
+    this.surfLfoDepth?.gain.setTargetAtTime(surfDepth, now, 0.9);
+  }
+
   /**
    * Modulates dynamic rainfall patter (muffled indoors) and wet-asphalt tire spray hiss.
    */
@@ -651,6 +708,92 @@ export class AudioEngine {
         break;
     }
 
+    this.updateCrowdAmbience(profile, intensity, this.crowdPeriod, true, this.crowdDucked);
+  }
+
+  /**
+   * Procedural room tone for the 19 enterable 3D Story Bible regional interiors.
+   * Reuses the existing ambient filter and crowd murmur nodes with zero new allocations.
+   */
+  setRegionalInteriorAmbience(ambience: RegionalInteriorAmbience | null): void {
+    if (!ambience) {
+      this.crowdIndoors = false;
+      this.updateCrowdAmbience(
+        this.crowdProfile,
+        this.crowdIntensity,
+        this.crowdPeriod,
+        false,
+        this.crowdDucked
+      );
+      return;
+    }
+
+    let profile: CrowdSoundProfile = 'civic';
+    let intensity = 0.18;
+    let hz = 240;
+    let ambGain = 0.085;
+    let surfDepth = 0;
+
+    switch (ambience) {
+      case 'tunnel':
+      case 'cavern':
+        profile = 'park';
+        intensity = 0.12;
+        hz = 175;
+        ambGain = 0.11;
+        surfDepth = 18;
+        break;
+      case 'crystal_shrine':
+        profile = 'park';
+        intensity = 0.1;
+        hz = 290;
+        ambGain = 0.125;
+        surfDepth = 26;
+        break;
+      case 'coastal_fort':
+        profile = 'beach';
+        intensity = 0.24;
+        hz = 310;
+        ambGain = 0.11;
+        surfDepth = 55;
+        break;
+      case 'lab':
+      case 'garage':
+        profile = 'civic';
+        intensity = 0.26;
+        hz = 230;
+        ambGain = 0.095;
+        break;
+      case 'hotel':
+      case 'safehouse':
+        profile = 'restaurant';
+        intensity = 0.36;
+        hz = 260;
+        ambGain = 0.08;
+        break;
+      case 'clinic':
+      case 'school':
+        profile = 'university';
+        intensity = 0.22;
+        hz = 250;
+        ambGain = 0.075;
+        break;
+      case 'home':
+      default:
+        profile = 'park';
+        intensity = 0.12;
+        hz = 220;
+        ambGain = 0.07;
+        break;
+    }
+
+    if (this.ctx && this.ambientFilter && this.ambientGain) {
+      const now = this.ctx.currentTime;
+      const duckScale = this.voiceDucked ? 0.35 : 1.0;
+      this.ambientFilter.frequency.setTargetAtTime(hz, now, 0.65);
+      this.ambientGain.gain.setTargetAtTime(this.ambientVol * ambGain * duckScale, now, 0.65);
+      this.surfLfoDepth?.gain.setTargetAtTime(surfDepth, now, 0.75);
+    }
     this.updateCrowdAmbience(profile, intensity, this.crowdPeriod, true, this.crowdDucked);
   }
 

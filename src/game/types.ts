@@ -770,6 +770,15 @@ export interface HudSnapshot {
   nearbyBoss?: { id: string; name: string; hp: number; maxHp: number; distance: number } | null;
   nearbyTravelGate?: { targetRegionId: RegionId; targetName: string; mode: 'road' | 'ferry' | 'air' | 'echo_flashback'; label: string; distance: number } | null;
   nearbyRegionInterior?: { id: string; name: string; summary: string; distance: number } | null;
+  activeRegionalInteriorId?: string | null;
+  activeRegionalInteriorName?: string | null;
+  nearbyRegionalInteriorProp?: {
+    kind: 'exit' | 'npc' | 'collectible' | 'echo_pedestal' | 'prop';
+    id: string;
+    label: string;
+    sublabel: string;
+    distance: number;
+  } | null;
 }
 
 export interface EngineDiagnosticsSnapshot {

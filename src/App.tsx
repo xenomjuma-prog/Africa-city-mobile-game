@@ -20,7 +20,6 @@ const CharacterShowcaseModal = lazy(
 import { WorldAtlasModal } from './components/Echoes/WorldAtlasModal';
 import { MemoryJournalModal } from './components/Echoes/MemoryJournalModal';
 import { EpisodeChoiceModal } from './components/Echoes/EpisodeChoiceModal';
-import { RegionInteriorModal } from './components/Echoes/RegionInteriorModal';
 import type { EpisodeDef } from './game/story/EchoesBibleData';
 import {
   DEFAULT_SETTINGS,
@@ -82,11 +81,6 @@ export default function App() {
   const [atlasOpen, setAtlasOpen] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
   const [activeChoiceEpisode, setActiveChoiceEpisode] = useState<EpisodeDef | null>(null);
-  const [activeRegionInterior, setActiveRegionInterior] = useState<{
-    id: string;
-    name: string;
-    summary: string;
-  } | null>(null);
   const [titleCard, setTitleCard] = useState<MissionTitleCard | null>(null);
   const [activeEndingId, setActiveEndingId] = useState<EndingId | null>(null);
   const [interiorFading, setInteriorFading] = useState(false);
@@ -533,7 +527,13 @@ export default function App() {
           onJumpChange={(pressed) => engineRef.current?.setTouchJump(pressed)}
           onInteract={() => engineRef.current?.triggerInteract()}
           onServiceAction={(service) => engineRef.current?.triggerServiceAction(service)}
-          onExitInterior={() => engineRef.current?.exitInterior()}
+          onExitInterior={() => {
+            if (hud.activeRegionalInteriorId) {
+              engineRef.current?.exitRegionalInterior();
+            } else {
+              engineRef.current?.exitInterior();
+            }
+          }}
           onVehicleToggle={() => engineRef.current?.triggerVehicleToggle()}
           onDriveUpdate={(t, r, s, b, h) => engineRef.current?.setTouchDrive(t, r, s, b, h)}
           onFlightUpdate={(next) => engineRef.current?.setTouchFlight(next)}
@@ -557,13 +557,10 @@ export default function App() {
           onCollectEchoItem={() => engineRef.current?.collectNearbyEchoItem()}
           onTalkRegionNpc={() => engineRef.current?.interactNearbyRegionNpc()}
           onEnterRegionInterior={() => {
-            if (hud.nearbyRegionInterior) {
-              setActiveRegionInterior({
-                id: hud.nearbyRegionInterior.id,
-                name: hud.nearbyRegionInterior.name,
-                summary: hud.nearbyRegionInterior.summary,
-              });
-            }
+            engineRef.current?.enterRegionalInterior();
+          }}
+          onInteractRegionalInteriorProp={() => {
+            engineRef.current?.interactRegionalInterior();
           }}
           onSetupCamp={() => engineRef.current?.setupCampAndRest()}
           onUseTravelGate={() => {
@@ -769,18 +766,6 @@ export default function App() {
             );
           }}
           onClose={() => setActiveChoiceEpisode(null)}
-        />
-      )}
-
-      {/* Regional Interior View Modal */}
-      {activeRegionInterior && hud && (
-        <RegionInteriorModal
-          name={activeRegionInterior.name}
-          summary={activeRegionInterior.summary}
-          hasNearbyCollectible={Boolean(hud.nearbyCollectible)}
-          onPulseInside={() => engineRef.current?.triggerEchoPulse()}
-          onCollectNearby={() => engineRef.current?.collectNearbyEchoItem()}
-          onClose={() => setActiveRegionInterior(null)}
         />
       )}
     </div>

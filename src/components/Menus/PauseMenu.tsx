@@ -49,7 +49,6 @@ import {
   ACTIVE_ENDING_IDS,
   DECISIONS,
   ECHOES_CANON_ELEMENTS,
-  ECHOES_STORY_BIBLE_STATUS,
   ENDINGS,
   STORY_CHAPTERS,
   getRelationshipTier,
@@ -1048,11 +1047,15 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     type="button"
                     disabled={!canReplayFinale}
                     onClick={onReplayFinale}
-                    title="Finale scenes are awaiting the canonical Echoes of Mji Mkuu story bible"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/4 px-3 text-xs font-semibold text-white/40 cursor-not-allowed whitespace-nowrap"
+                    title="Complete Season 1 to unlock finale replay"
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap ${
+                      canReplayFinale
+                        ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:border-amber-300 cursor-pointer'
+                        : 'border-white/10 bg-white/4 text-white/40 cursor-not-allowed'
+                    }`}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Finale Pending Canon</span>
+                    <span>{canReplayFinale ? 'Replay Finale' : 'Unlock Finale in Act 5'}</span>
                   </button>
                 </div>
               </div>
@@ -1075,19 +1078,19 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     </div>
                   ))}
                 </div>
-                <p className="mt-2.5 text-[11px] text-white/50">
-                  {ECHOES_STORY_BIBLE_STATUS.missingSectionsNote}
+                <p className="mt-2.5 text-[11px] text-emerald-300/80">
+                  Season 1: The Long Way Home — 5 Acts, 25 Episodes, 8 Regions, 6 Endings, and 280 collectibles are live in the Echoes Journal &amp; World Atlas.
                 </p>
               </div>
 
               {/* Key Story Decisions */}
               <div>
                 <h4 className="text-xs uppercase tracking-[0.18em] text-white/55 font-semibold mb-2.5">
-                  Key Decisions · {decisionsMadeCount}/{DECISION_ORDER.length}
+                  Key Decisions · {hud.echoes ? Object.keys(hud.echoes.episodeChoices).length : decisionsMadeCount} Recorded
                 </h4>
                 {DECISION_ORDER.length === 0 ? (
-                  <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11px] text-white/60">
-                    Active campaign decisions will populate once the full ECHOES OF MJI MKUU story bible is supplied. Previous campaign decisions are safely preserved in the archive backup.
+                  <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11px] text-white/70">
+                    Open the Echoes Journal from the HUD to review all 25 episode decisions, faction reputations, collected memories, and ending paths. Legacy campaigns remain archived safely.
                   </div>
                 ) : (
                   <div className="space-y-2">

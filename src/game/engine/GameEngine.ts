@@ -56,6 +56,10 @@ import {
 } from '../systems/EchoSystem';
 import { RegionManager, type RegionInteractables } from '../world/regions/RegionManager';
 import {
+  RegionalInteriorManager,
+  type RegionalInteriorInteractable,
+} from '../world/regions/RegionalInteriorManager';
+import {
   MALIK_SCENE_STAGE_A,
   MALIK_SCENE_STAGE_B,
   MALIK_SCENE_STAGE_D,
@@ -97,6 +101,7 @@ import {
   type NpcId,
   type NpcMemoryEntry,
   type RegionId,
+  type RegionalWeatherId,
   type SaveData,
   type StoryState,
   type VehicleType,
@@ -197,6 +202,7 @@ export class GameEngine {
   private readonly matatuNetwork: MatatuNetworkSystem;
   private readonly aviation: AviationSystem;
   private readonly interiors: InteriorManager;
+  private readonly regionalInteriors: RegionalInteriorManager;
   private readonly missions: MissionSystem;
   private readonly regions: RegionManager;
   private readonly anr: AnrController;
@@ -248,6 +254,8 @@ export class GameEngine {
     boss: null,
     discoveredNow: [],
   };
+  private regionalInteriorInteractCache: RegionalInteriorInteractable | null = null;
+  private lastRegionWeather: RegionalWeatherId | null = null;
   private weatherDamageAcc = 0;
   private npcMemory: Record<string, NpcMemoryEntry> = {};
   private activeCinematic: ActiveCinematicState | null = null;
@@ -485,10 +493,13 @@ export class GameEngine {
     this.interiors = new InteriorManager(this.textures.contactShadow, maxAniso, enableShadows);
     this.scene.add(this.interiors.group);
 
+    this.regionalInteriors = new RegionalInteriorManager(maxAniso);
+    this.scene.add(this.regionalInteriors.group);
+
     this.missions = new MissionSystem();
     this.scene.add(this.missions.beaconGroup);
 
-    this.regions = new RegionManager();
+    this.regions = new RegionManager(maxAniso);
     this.scene.add(this.regions.group);
     this.regions.loadRegion('mji_mkuu', this.echoes.martialLawActive, this.echoes);
 
@@ -1386,6 +1397,172 @@ export class GameEngine {
     }, 140);
   }
 
+  // --- Enterable 3D Regional Interiors (all 19 Story Bible locations across 8 regions) ---
+  private performEnterRegionalInterior(locationId: string): void {
+    const regionDef = getRegionById(this.echoes.activeRegionId);
+    const loc = regionDef.locations.find((l) => l.id === locationId && l.enterable);
+    if (!loc) return;
+    if (this.activeInterior) {
+      this.performExitInterior();
+    }
+    const exitPos = { x: loc.x, z: loc.z + 4.5 };
+    const session = this.regionalInteriors.load(
+      this.echoes.activeRegionId,
+      loc,
+      this.echoes,
+      exitPos
+    );
+    this.setOutdoorVisibility(false);
+    this.regionalInteriorInteractCache = null;
+    this.audio.setRegionalInteriorAmbience(session.ambience);
+    this.player.interiorOverride = {
+      floorY: session.floorY,
+      bounds: session.bounds,
+      resolveCollision: (x, z, y, r, out) =>
+        this.regionalInteriors.resolveCollision(x, z, y, r, out),
+      getFloorYForPlayer: () => session.floorY,
+    };
+    this.player.teleport(session.spawn.x, session.spawn.z, session.spawn.yaw, session.floorY);
+    const cx = (session.bounds.minX + session.bounds.maxX) * 0.5;
+    const cz = (session.bounds.minZ + session.bounds.maxZ) * 0.5;
+    this.dayNight.setIndoorMode(true, cx, session.floorY, cz);
+    this.cameraRig.snapBehind(this.player.position, this.player.yaw, true, session.bounds);
+    this.postPipeline.invalidateTemporalHistory();
+    this.audio.playDoorToggle();
+    if (discoverLocation(this.echoes, loc.id)) {
+      this.xp += 45;
+      this.level = 1 + Math.floor(this.xp / 250);
+    }
+    this.toast(`Entered ${loc.name}`, `${regionDef.name} · 3D Interior`, 'info');
+    this.emitHud();
+  }
+
+  enterRegionalInterior(locationId?: string, immediate = false): boolean {
+    if (this.vehicles.activeVehicle) return false;
+    const targetId = locationId ?? this.regionInteractCache.interior?.location.id;
+    if (!targetId) return false;
+    // Preserve Mji Mkuu's existing Central Station Café interior without duplicating it
+    if (targetId === 'loc_central_station_cafe') {
+      this.enterInterior('station_cafe', immediate);
+      return true;
+    }
+    const regionDef = getRegionById(this.echoes.activeRegionId);
+    const loc = regionDef.locations.find((l) => l.id === targetId && l.enterable);
+    if (!loc) return false;
+    this.clearTransitionTimer();
+    if (immediate || !this.callbacks.onInteriorFade) {
+      this.performEnterRegionalInterior(loc.id);
+      return true;
+    }
+    this.audio.playDoorToggle();
+    this.callbacks.onInteriorFade(true);
+    this.transitionTimerId = window.setTimeout(() => {
+      if (this.disposed) return;
+      this.performEnterRegionalInterior(loc.id);
+      this.transitionTimerId = window.setTimeout(() => {
+        this.transitionTimerId = null;
+        if (!this.disposed) this.callbacks.onInteriorFade?.(false);
+      }, 60);
+    }, 150);
+    return true;
+  }
+
+  private performExitRegionalInterior(): void {
+    const session = this.regionalInteriors.getActiveSession();
+    if (!session) return;
+    this.regionalInteriors.unload();
+    this.regionalInteriorInteractCache = null;
+    this.audio.setRegionalInteriorAmbience(null);
+    this.setOutdoorVisibility(true);
+    this.player.interiorOverride = null;
+    this.dayNight.setIndoorMode(false);
+    const sy = this.regions.getGroundHeight(session.exitOutdoorPos.x, session.exitOutdoorPos.z);
+    this.player.teleport(session.exitOutdoorPos.x, session.exitOutdoorPos.z, 0, sy);
+    if (this.echoes.activeRegionId === 'mji_mkuu') {
+      this.audio.setDistrictAmbience(getDistrictIdAt(session.exitOutdoorPos.x, session.exitOutdoorPos.z));
+    } else {
+      const regionDef = getRegionById(this.echoes.activeRegionId);
+      if (this.scene.fog instanceof THREE.Fog || this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.set(regionDef.fogHex);
+      }
+      this.audio.setRegionalAmbience(this.echoes.activeRegionId, this.regions.activeWeather);
+    }
+    this.cameraRig.snapBehind(this.player.position, this.player.yaw, false);
+    this.postPipeline.invalidateTemporalHistory();
+    this.audio.playDoorToggle();
+    this.emitHud();
+  }
+
+  exitRegionalInterior(immediate = false): void {
+    if (!this.regionalInteriors.getActiveSession()) return;
+    this.clearTransitionTimer();
+    if (immediate || !this.callbacks.onInteriorFade) {
+      this.performExitRegionalInterior();
+      return;
+    }
+    this.callbacks.onInteriorFade(true);
+    this.transitionTimerId = window.setTimeout(() => {
+      if (this.disposed) return;
+      this.performExitRegionalInterior();
+      this.transitionTimerId = window.setTimeout(() => {
+        this.transitionTimerId = null;
+        if (!this.disposed) this.callbacks.onInteriorFade?.(false);
+      }, 60);
+    }, 140);
+  }
+
+  interactRegionalInterior(): boolean {
+    const session = this.regionalInteriors.getActiveSession();
+    if (!session) return false;
+    const hit = this.regionalInteriors.findNearestInteractable(this.player.position);
+    if (!hit) return false;
+    if (hit.kind === 'exit') {
+      this.exitRegionalInterior();
+      return true;
+    }
+    if (hit.kind === 'npc' && hit.npc) {
+      this.audio.playChime('ui');
+      this.toast(`${hit.npc.name} · ${hit.npc.role}`, hit.npc.dialogue, 'info');
+      return true;
+    }
+    if (hit.kind === 'collectible' && hit.collectible) {
+      const res = collectEchoItem(this.echoes, hit.collectible);
+      if (res.added) {
+        this.regionalInteriors.syncCollected(hit.collectible.id);
+        this.regions.syncCollectibleVisibility(this.echoes);
+        this.audio.playChime('objective');
+        this.xp += 120;
+        this.level = 1 + Math.floor(this.xp / 250);
+        this.toast(res.label, hit.collectible.memoryText, 'gold');
+        this.triggerAutoSave();
+        this.emitHud();
+      }
+      return true;
+    }
+    if (hit.kind === 'echo_pedestal') {
+      const res = tryTriggerEchoPulse(this.echoes);
+      if (!res.ok) {
+        this.toast('Echo Resonance Low', res.reason, 'warn');
+        return true;
+      }
+      this.regionalInteriors.triggerPulse(
+        this.player.position.x,
+        session.floorY,
+        this.player.position.z
+      );
+      this.audio.playChime('objective');
+      this.toast(hit.label, 'Echo resonance reveals memories lingering within these walls.', 'info');
+      this.emitHud();
+      return true;
+    }
+    if (hit.kind === 'prop') {
+      this.audio.playChime('ui');
+      this.toast(hit.label, hit.propDetail ?? hit.sublabel, 'info');
+      return true;
+    }
+    return false;
+  }
+
   getInteriorDebugStats(): {
     activeId: string | null;
     loadedCount: number;
@@ -1516,6 +1693,11 @@ export class GameEngine {
       }
     }
 
+    if (this.regionalInteriors.getActiveSession()) {
+      if (this.interactRegionalInterior()) return;
+      return;
+    }
+
     if (
       this.nearestServiceCache?.kind === 'interior' &&
       this.nearestServiceCache.id === 'station_cafe' &&
@@ -1536,6 +1718,10 @@ export class GameEngine {
     }
     if (this.nearestServiceCache) {
       this.triggerServiceAction(this.nearestServiceCache);
+      return;
+    }
+    if (this.regionInteractCache.interior) {
+      this.enterRegionalInterior(this.regionInteractCache.interior.location.id);
       return;
     }
     if (this.nearestVehicleCache) {
@@ -1576,7 +1762,7 @@ export class GameEngine {
   }
 
   triggerVehicleToggle(): void {
-    if (this.mode !== 'playing' || this.activeInterior) return;
+    if (this.mode !== 'playing' || this.activeInterior || this.regionalInteriors.getActiveSession()) return;
     this.audio.unlock();
 
     if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
@@ -2710,6 +2896,9 @@ export class GameEngine {
     if (this.activeInterior) {
       this.exitInterior(true);
     }
+    if (this.regionalInteriors.getActiveSession()) {
+      this.performExitRegionalInterior();
+    }
     if (this.railway.isPlayerAboard() || this.aviation.isActive() || this.matatuNetwork.isPlayerAboard()) {
       this.exitActiveTransport(true);
     }
@@ -2722,6 +2911,7 @@ export class GameEngine {
 
     this.echoes.activeRegionId = regionId;
     const regionDef = this.regions.loadRegion(regionId, this.echoes.martialLawActive, this.echoes);
+    this.lastRegionWeather = this.regions.activeWeather;
     this.setOutdoorVisibility(true);
 
     const sx = spawnOverride?.x ?? regionDef.spawn.x;
@@ -2732,8 +2922,12 @@ export class GameEngine {
     this.dayNight.syncSkyPosition(sx, sz);
     if (regionId === 'mji_mkuu') {
       this.dayNight.setIndoorMode(false);
-    } else if (this.scene.fog instanceof THREE.Fog || this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.set(regionDef.fogHex);
+      this.audio.setDistrictAmbience(getDistrictIdAt(sx, sz));
+    } else {
+      if (this.scene.fog instanceof THREE.Fog || this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.set(regionDef.fogHex);
+      }
+      this.audio.setRegionalAmbience(regionId, this.regions.activeWeather);
     }
     this.cameraRig.snapBehind(this.player.position, this.player.yaw, false);
     this.audio.playChime('objective');
@@ -3422,11 +3616,17 @@ export class GameEngine {
     let saveZ = this.player.position.z;
     let yaw = this.player.yaw;
 
+    const regSession = this.regionalInteriors.getActiveSession();
     if (this.activeInterior) {
       saveX = this.activeInterior.exitPos.x;
       saveY = 0.14;
       saveZ = this.activeInterior.exitPos.z;
       yaw = this.activeInterior.exitYaw;
+    } else if (regSession) {
+      saveX = regSession.exitOutdoorPos.x;
+      saveY = this.regions.getGroundHeight(regSession.exitOutdoorPos.x, regSession.exitOutdoorPos.z);
+      saveZ = regSession.exitOutdoorPos.z;
+      yaw = 0;
     } else if (this.railway.isPlayerAboard()) {
       const tr = this.railway.getActiveTrain();
       const stn = tr ? RAIL_STATIONS[tr.currentStationIdx] : RAIL_STATIONS[0];
@@ -3956,10 +4156,11 @@ export class GameEngine {
     }
 
     // 4. Update player controller (skip ground walking when seated inside train/matatu/aircraft or indoor Malik booth scene)
+    const activeRegSession = this.regionalInteriors.getActiveSession();
     if (simDt > 0 && this.malikCafeApproach) {
       this.updateMalikCafeApproach(simDt);
     } else if (simDt > 0 && !inTrain && !inFlight && !inMatatu && !this.activeMalikScene) {
-      const inOuterRegion = this.echoes.activeRegionId !== 'mji_mkuu';
+      const inOuterRegion = this.echoes.activeRegionId !== 'mji_mkuu' && !activeRegSession;
       const wMod = inOuterRegion ? getWeatherModifiers(this.regions.activeWeather) : { speedMultiplier: 1, hpDrainPerSec: 0, fogMultiplier: 1, label: 'Clear' };
       const scaledInput =
         wMod.speedMultiplier < 1
@@ -3999,9 +4200,23 @@ export class GameEngine {
       this.updateMalikSceneSimulation(simDt);
     }
 
-    // Update active RegionManager animations, weather particles, and Echo Pulse
-    if (simDt > 0 && !this.activeInterior) {
+    // Update active RegionManager OR RegionalInteriorManager animations, weather particles & Echo Pulse
+    if (simDt > 0 && activeRegSession) {
+      this.regionalInteriors.update(simDt, this.worldElapsedSec);
+      if (this.echoes.echoEnergy < 100) {
+        this.echoes.echoEnergy = Math.min(100, this.echoes.echoEnergy + simDt * 3.5);
+      }
+      if (this.mode === 'playing') {
+        this.regionalInteriorInteractCache = this.regionalInteriors.findNearestInteractable(
+          this.player.position
+        );
+      }
+    } else if (simDt > 0 && !this.activeInterior) {
       this.regions.update(simDt, this.player.position, performance.now() * 0.001);
+      if (this.echoes.activeRegionId !== 'mji_mkuu' && this.regions.activeWeather !== this.lastRegionWeather) {
+        this.lastRegionWeather = this.regions.activeWeather;
+        this.audio.setRegionalAmbience(this.echoes.activeRegionId, this.regions.activeWeather);
+      }
       if (this.echoes.echoEnergy < 100) {
         this.echoes.echoEnergy = Math.min(100, this.echoes.echoEnergy + simDt * 3.5);
       }
@@ -4042,12 +4257,17 @@ export class GameEngine {
     this.audio.updateWeatherAudio(
       this.dayNight.weather,
       this.dayNight.wetness,
-      Boolean(this.activeInterior),
+      Boolean(this.activeInterior || activeRegSession),
       this.mode === 'playing' && av && !inTrain && !inFlight ? Math.abs(av.speed) : 0,
       this.mode === 'dialogue' || this.mode === 'cinematic'
     );
 
-    if (this.mode === 'playing' && !this.activeInterior) {
+    if (
+      this.mode === 'playing' &&
+      !this.activeInterior &&
+      !activeRegSession &&
+      this.echoes.activeRegionId === 'mji_mkuu'
+    ) {
       const curDistrict = getDistrictIdAt(focusPos.x, focusPos.z);
       if (curDistrict !== this.lastDistrictId) {
         this.lastDistrictId = curDistrict;
@@ -4405,6 +4625,7 @@ export class GameEngine {
         const av = this.vehicles.activeVehicle;
         const camPos = av ? av.mesh.root.position : this.player.rig.root.position;
         const camYaw = av ? av.mesh.root.rotation.y : this.player.rig.root.rotation.y;
+        const regCamSession = this.regionalInteriors.getActiveSession();
         this.cameraRig.updateFollow(
           dt,
           camPos,
@@ -4412,8 +4633,8 @@ export class GameEngine {
           av ? av.speed : this.player.speed,
           Boolean(av),
           this.player.isSprinting,
-          Boolean(this.activeInterior),
-          this.activeInterior?.insideBounds ?? null
+          Boolean(this.activeInterior || regCamSession),
+          this.activeInterior?.insideBounds ?? regCamSession?.bounds ?? null
         );
       }
     }
@@ -4421,13 +4642,18 @@ export class GameEngine {
 
   private emitHud(): void {
     const av = this.vehicles.activeVehicle;
+    const regSession = this.regionalInteriors.getActiveSession();
     const outdoorX = this.activeInterior
       ? this.activeInterior.exitPos.x
+      : regSession
+      ? regSession.exitOutdoorPos.x
       : av
       ? av.position.x
       : this.player.position.x;
     const outdoorZ = this.activeInterior
       ? this.activeInterior.exitPos.z
+      : regSession
+      ? regSession.exitOutdoorPos.z
       : av
       ? av.position.z
       : this.player.position.z;
@@ -4535,13 +4761,17 @@ export class GameEngine {
       districtId,
       districtName: this.activeInterior
         ? `${this.activeInterior.name} · Inside`
-        : getDistrictNameAt(outdoorX, outdoorZ),
+        : regSession
+        ? `${regSession.location.name} · Inside`
+        : this.echoes.activeRegionId === 'mji_mkuu'
+        ? getDistrictNameAt(outdoorX, outdoorZ)
+        : getRegionById(this.echoes.activeRegionId).name,
       currentStreetId: currentStreet ? currentStreet.id : null,
       currentStreetName: currentStreet ? currentStreet.name : null,
       currentStreetHierarchy: currentStreet ? currentStreet.hierarchy : null,
       discoveredStreetIds: [...this.discoveredStreetIds],
-      activeInteriorId: this.activeInterior?.id ?? null,
-      activeInteriorName: this.activeInterior?.name ?? null,
+      activeInteriorId: this.activeInterior?.id ?? regSession?.location.id ?? null,
+      activeInteriorName: this.activeInterior?.name ?? regSession?.location.name ?? null,
       timeHours: this.dayNight.timeHours,
       timeFormatted: this.dayNight.getFormattedTime(),
       timePeriod: this.dayNight.getTimePeriod(),
@@ -4663,7 +4893,7 @@ export class GameEngine {
             distance: Math.round(this.regionInteractCache.travelGate.distance * 10) / 10,
           }
         : null,
-      nearbyRegionInterior: this.regionInteractCache.interior
+      nearbyRegionInterior: !regSession && this.regionInteractCache.interior
         ? {
             id: this.regionInteractCache.interior.location.id,
             name: this.regionInteractCache.interior.location.name,
@@ -4671,6 +4901,17 @@ export class GameEngine {
               this.regionInteractCache.interior.location.interiorSummary ??
               this.regionInteractCache.interior.location.description,
             distance: Math.round(this.regionInteractCache.interior.distance * 10) / 10,
+          }
+        : null,
+      activeRegionalInteriorId: regSession?.location.id ?? null,
+      activeRegionalInteriorName: regSession?.location.name ?? null,
+      nearbyRegionalInteriorProp: regSession && this.regionalInteriorInteractCache
+        ? {
+            kind: this.regionalInteriorInteractCache.kind,
+            id: this.regionalInteriorInteractCache.id,
+            label: this.regionalInteriorInteractCache.label,
+            sublabel: this.regionalInteriorInteractCache.sublabel,
+            distance: Math.round(this.regionalInteriorInteractCache.distance * 10) / 10,
           }
         : null,
     });
@@ -4713,6 +4954,8 @@ export class GameEngine {
     VoiceService.stop();
     this.audio.dispose();
     this.interiors.dispose();
+    this.regionalInteriors.dispose();
+    this.regions.dispose();
     this.player.dispose();
     this.vehicles.dispose();
     this.npcs.dispose();
