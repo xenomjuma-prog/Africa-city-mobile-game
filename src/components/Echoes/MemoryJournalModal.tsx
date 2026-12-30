@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, BookOpen, CheckCircle2, Sparkles, Users, X } from 'lucide-react';
+import { Award, BookOpen, Camera, CheckCircle2, Sparkles, Users, X } from 'lucide-react';
 import {
   ECHOES_ABILITIES,
   ECHOES_ACTS,
@@ -7,6 +7,8 @@ import {
   ECHOES_ENDINGS,
   ECHOES_EPISODES,
   ECHOES_FACTIONS,
+  ECHOES_REGIONS,
+  ECHOES_VEHICLES,
   evaluateAvailableEnding,
   type EpisodeDef,
 } from '../../game/story/EchoesBibleData';
@@ -334,6 +336,39 @@ export const MemoryJournalModal: React.FC<MemoryJournalModalProps> = ({
                   ))
                 )}
               </div>
+
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-300">
+                    <Camera className="h-3.5 w-3.5" />
+                    <span>Wildlife Observations</span>
+                  </h4>
+                  <span className="font-mono text-[11px] text-white/60">
+                    {echoes.wildlifePhotographed.length} photographed
+                  </span>
+                </div>
+                {echoes.wildlifePhotographed.length === 0 ? (
+                  <p className="text-[11px] text-white/50">
+                    Approach wildlife herds in The Nyika or Mount Nyota to photograph animals before they flee.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {echoes.wildlifePhotographed.map((key) => {
+                      const parts = key.split('_');
+                      const species = parts[parts.length - 2] ?? 'wildlife';
+                      const regionLabel = parts.slice(0, Math.max(1, parts.length - 2)).join(' ');
+                      return (
+                        <span
+                          key={key}
+                          className="rounded border border-cyan-400/30 bg-cyan-950/30 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 capitalize"
+                        >
+                          {species} · {regionLabel}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -396,6 +431,66 @@ export const MemoryJournalModal: React.FC<MemoryJournalModalProps> = ({
                           </span>
                         </div>
                         <p className="text-[11px] text-white/70 mt-1">{ab.description}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-white/60 mb-2.5">
+                  8 Regional Standings
+                </h3>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {ECHOES_REGIONS.map((reg) => {
+                    const rep = echoes.regionReputation[reg.id] ?? 0;
+                    const tier =
+                      rep >= 30 ? 'Trusted' : rep >= 10 ? 'Welcoming' : rep <= -10 ? 'Wary' : 'Neutral';
+                    return (
+                      <div
+                        key={reg.id}
+                        className="rounded-lg border border-white/10 bg-[#131a25] p-3 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-bold text-sm text-white">{reg.name}</div>
+                          <div className="text-[10px] text-white/55">
+                            {tier}
+                            {rep >= 20 ? ' · Ally Rest Bonus' : ''}
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs font-bold text-amber-300">
+                          {rep >= 0 ? `+${rep}` : rep}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-white/60 mb-2.5">
+                  7 Season 1 Vehicles
+                </h3>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {ECHOES_VEHICLES.map((v) => {
+                    const unlocked =
+                      v.id === 'juma_car' || echoes.unlockedEchoVehicles.includes(v.id);
+                    return (
+                      <div
+                        key={v.id}
+                        className={`rounded-lg border p-3 ${
+                          unlocked
+                            ? 'border-emerald-500/30 bg-emerald-950/15'
+                            : 'border-white/5 bg-white/[0.02] opacity-70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sm text-white">{v.name}</span>
+                          <span className="text-[10px] font-mono text-white/60">
+                            {unlocked ? 'Unlocked' : `Act ${v.acquiredInAct}`}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-white/65 mt-0.5">{v.description}</p>
                       </div>
                     );
                   })}

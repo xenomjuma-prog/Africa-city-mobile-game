@@ -768,6 +768,15 @@ export interface HudSnapshot {
   nearbyRegionNpc?: { id: string; name: string; role: string; dialogue: string; regionId: RegionId; distance: number } | null;
   nearbyCamp?: boolean;
   nearbyBoss?: { id: string; name: string; hp: number; maxHp: number; distance: number } | null;
+  nearbyWildlife?: { key: string; species: string; label: string; distance: number } | null;
+  nearbyListenObject?: {
+    id: string;
+    label: string;
+    regionId: RegionId;
+    memoryText: string;
+    energyCost: number;
+    distance: number;
+  } | null;
   nearbyTravelGate?: { targetRegionId: RegionId; targetName: string; mode: 'road' | 'ferry' | 'air' | 'echo_flashback'; label: string; distance: number } | null;
   nearbyRegionInterior?: { id: string; name: string; summary: string; distance: number } | null;
   activeRegionalInteriorId?: string | null;

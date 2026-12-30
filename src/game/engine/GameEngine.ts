@@ -49,9 +49,11 @@ import {
   collectEchoItem,
   discoverLocation,
   getWeatherModifiers,
+  photographWildlife,
   recordBossOutcome,
   tryTriggerEchoPulse,
   tryWeaveMemories,
+  unlockEchoAbility,
   unlockRegion,
 } from '../systems/EchoSystem';
 import { RegionManager, type RegionInteractables } from '../world/regions/RegionManager';
@@ -252,10 +254,14 @@ export class GameEngine {
     interior: null,
     camp: false,
     boss: null,
+    wildlife: null,
+    listenObject: null,
     discoveredNow: [],
   };
   private regionalInteriorInteractCache: RegionalInteriorInteractable | null = null;
   private lastRegionWeather: RegionalWeatherId | null = null;
+  private baseRegionalFogFar = 280;
+  private baseRegionalFogDensity = 0.0045;
   private weatherDamageAcc = 0;
   private npcMemory: Record<string, NpcMemoryEntry> = {};
   private activeCinematic: ActiveCinematicState | null = null;
@@ -2890,6 +2896,18 @@ export class GameEngine {
     mode: 'road' | 'ferry' | 'air' | 'echo_flashback' | 'fast_travel' = 'fast_travel',
     spawnOverride?: { x: number; z: number }
   ): boolean {
+    if (
+      regionId === 'northern_frontier' &&
+      mode !== 'echo_flashback' &&
+      !this.echoes.unlockedRegionIds.includes('northern_frontier')
+    ) {
+      this.toast(
+        'Flashback Region Locked',
+        'Touch the Heart of the Mountain Echo Stone in Mount Nyota (Act 5) to enter the Northern Frontier memory.',
+        'warn'
+      );
+      return false;
+    }
     if (regionId !== 'mji_mkuu' && !this.echoes.unlockedRegionIds.includes(regionId)) {
       unlockRegion(this.echoes, regionId);
     }
@@ -2924,8 +2942,16 @@ export class GameEngine {
       this.dayNight.setIndoorMode(false);
       this.audio.setDistrictAmbience(getDistrictIdAt(sx, sz));
     } else {
-      if (this.scene.fog instanceof THREE.Fog || this.scene.fog instanceof THREE.FogExp2) {
+      if (this.scene.fog instanceof THREE.Fog) {
         this.scene.fog.color.set(regionDef.fogHex);
+        this.baseRegionalFogFar = Math.max(this.scene.fog.far, 260);
+        const wMod = getWeatherModifiers(this.regions.activeWeather);
+        this.scene.fog.far = Math.max(85, this.baseRegionalFogFar * wMod.fogMultiplier);
+      } else if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.set(regionDef.fogHex);
+        this.baseRegionalFogDensity = this.scene.fog.density || 0.0045;
+        const wMod = getWeatherModifiers(this.regions.activeWeather);
+        this.scene.fog.density = this.baseRegionalFogDensity / Math.max(0.35, wMod.fogMultiplier);
       }
       this.audio.setRegionalAmbience(regionId, this.regions.activeWeather);
     }
@@ -2956,15 +2982,17 @@ export class GameEngine {
     }
     this.regions.triggerEchoPulse(this.player.position.x, this.player.position.y, this.player.position.z);
     this.audio.playChime('ui');
-    // Reveal any collectibles within 42m
+    // Reveal any uncollected collectibles within 55m (pulsing highlight lasts 6s)
     const nearbyCount = ECHOES_COLLECTIBLES.filter(
       (c) =>
         c.regionId === this.echoes.activeRegionId &&
-        Math.hypot(c.x - this.player.position.x, c.z - this.player.position.z) <= 42
+        Math.hypot(c.x - this.player.position.x, c.z - this.player.position.z) <= 55
     ).length;
     this.toast(
       'Echo Pulse Sent',
-      nearbyCount > 0 ? `${nearbyCount} memory echo${nearbyCount > 1 ? 'es' : ''} resonating nearby.` : 'No uncollected echoes within range.',
+      nearbyCount > 0
+        ? `${nearbyCount} memory echo${nearbyCount > 1 ? 'es' : ''} revealed nearby for 6s.`
+        : 'No uncollected echoes within range.',
       'info'
     );
     this.emitHud();
@@ -3003,11 +3031,72 @@ export class GameEngine {
       x: this.player.position.x,
       z: this.player.position.z,
     };
+    const rep = this.echoes.regionReputation[this.echoes.activeRegionId] ?? 0;
+    const standing = rep >= 30 ? 'Trusted' : rep >= 10 ? 'Welcoming' : rep <= -10 ? 'Wary' : 'Neutral';
+    const bonusNote = rep >= 20 ? ' Local allies share supplies (+150 KSh).' : '';
+    if (rep >= 20) {
+      this.currency += 150;
+    }
     this.dayNight.setTime((this.dayNight.timeHours + 6) % 24);
     this.audio.playChime('objective');
-    this.toast('Rested at Camp', 'Health, stamina, and Echo energy fully restored. Progress saved.', 'green');
+    this.toast(
+      'Rested at Camp',
+      `Health, stamina, and Echo energy restored. Standing: ${standing}.${bonusNote}`,
+      'green'
+    );
     this.triggerAutoSave();
     this.emitHud();
+  }
+
+  public photographNearbyWildlife(): boolean {
+    const near = this.regionInteractCache.wildlife;
+    if (!near) return false;
+    const added = photographWildlife(this.echoes, near.key);
+    if (!added) return false;
+    this.xp += 85;
+    this.level = 1 + Math.floor(this.xp / 250);
+    this.echoes.regionReputation = {
+      ...this.echoes.regionReputation,
+      [this.echoes.activeRegionId]: (this.echoes.regionReputation[this.echoes.activeRegionId] ?? 0) + 2,
+    };
+    this.audio.playChime('objective');
+    this.toast(
+      `Photographed: ${near.label}`,
+      `Added to wildlife observations (${this.echoes.wildlifePhotographed.length} total). +85 XP`,
+      'gold'
+    );
+    this.triggerAutoSave();
+    this.emitHud();
+    return true;
+  }
+
+  public listenToNearbyEcho(): boolean {
+    const near = this.regionInteractCache.listenObject;
+    if (!near) return false;
+    const cost = near.def.energyCost;
+    if (this.echoes.echoEnergy < cost) {
+      this.toast(
+        'Insufficient Echo Energy',
+        `Need ${cost} Echo Energy to listen to ${near.def.label} (${Math.floor(this.echoes.echoEnergy)} available).`,
+        'warn'
+      );
+      return false;
+    }
+    this.echoes.echoEnergy = Math.max(0, this.echoes.echoEnergy - cost);
+    unlockEchoAbility(this.echoes, 'echo_listening');
+    this.regions.markRelicListened(near.def.id);
+    this.regions.triggerEchoPulse(this.player.position.x, this.player.position.y, this.player.position.z);
+    this.xp += 75;
+    this.level = 1 + Math.floor(this.xp / 250);
+    this.echoes.regionReputation = {
+      ...this.echoes.regionReputation,
+      [this.echoes.activeRegionId]: (this.echoes.regionReputation[this.echoes.activeRegionId] ?? 0) + 2,
+    };
+    this.audio.playChime('objective');
+    this.toast(`Echo Listening: ${near.def.label}`, near.def.memoryText, 'gold');
+    this.triggerAutoSave();
+    this.emitHud();
+    return true;
   }
 
   public submitEpisodeChoice(episodeId: string, choiceId: string, optionId: string): boolean {
@@ -4175,7 +4264,7 @@ export class GameEngine {
         simDt,
         scaledInput,
         this.cameraRig.yaw,
-        inOuterRegion ? this.emptyCollisions : this.collisions,
+        inOuterRegion ? this.regions.collisions : this.collisions,
         this.mode === 'dialogue' || this.mode === 'cinematic',
         (sprinting) => this.audio.playFootstep(sprinting),
         () => this.audio.playJump(),
@@ -4216,6 +4305,12 @@ export class GameEngine {
       if (this.echoes.activeRegionId !== 'mji_mkuu' && this.regions.activeWeather !== this.lastRegionWeather) {
         this.lastRegionWeather = this.regions.activeWeather;
         this.audio.setRegionalAmbience(this.echoes.activeRegionId, this.regions.activeWeather);
+        const wMod = getWeatherModifiers(this.regions.activeWeather);
+        if (this.scene.fog instanceof THREE.Fog) {
+          this.scene.fog.far = Math.max(85, this.baseRegionalFogFar * wMod.fogMultiplier);
+        } else if (this.scene.fog instanceof THREE.FogExp2) {
+          this.scene.fog.density = this.baseRegionalFogDensity / Math.max(0.35, wMod.fogMultiplier);
+        }
       }
       if (this.echoes.echoEnergy < 100) {
         this.echoes.echoEnergy = Math.min(100, this.echoes.echoEnergy + simDt * 3.5);
@@ -4660,48 +4755,52 @@ export class GameEngine {
     const speedMs = av ? Math.abs(av.speed) : this.player.speed;
 
     this.minimapBuf.length = 0;
-    for (const lm of LANDMARKS) {
-      if (lm.id === 'meeting_point') continue;
-      this.minimapBuf.push({
-        id: lm.id,
-        x: lm.x,
-        z: lm.z,
-        kind: 'landmark',
-        color: lm.color,
-        label: lm.name,
-      });
-    }
-    for (const door of INTERIOR_DOORS) {
-      this.minimapBuf.push({
-        id: `door_${door.id}`,
-        x: door.entryPos.x,
-        z: door.entryPos.z,
-        kind: 'interior',
-        color: door.accentColor,
-        label: door.name,
-      });
-    }
-    for (const sec of HIDDEN_LOCATIONS) {
-      if (this.story.discoveredSecrets.includes(sec.id)) continue;
-      this.minimapBuf.push({
-        id: sec.id,
-        x: sec.x,
-        z: sec.z,
-        kind: 'secret',
-        color: '#2dd4bf',
-        label: sec.name,
-      });
-    }
+    if (this.echoes.activeRegionId === 'mji_mkuu') {
+      for (const lm of LANDMARKS) {
+        if (lm.id === 'meeting_point') continue;
+        this.minimapBuf.push({
+          id: lm.id,
+          x: lm.x,
+          z: lm.z,
+          kind: 'landmark',
+          color: lm.color,
+          label: lm.name,
+        });
+      }
+      for (const door of INTERIOR_DOORS) {
+        this.minimapBuf.push({
+          id: `door_${door.id}`,
+          x: door.entryPos.x,
+          z: door.entryPos.z,
+          kind: 'interior',
+          color: door.accentColor,
+          label: door.name,
+        });
+      }
+      for (const sec of HIDDEN_LOCATIONS) {
+        if (this.story.discoveredSecrets.includes(sec.id)) continue;
+        this.minimapBuf.push({
+          id: sec.id,
+          x: sec.x,
+          z: sec.z,
+          kind: 'secret',
+          color: '#2dd4bf',
+          label: sec.name,
+        });
+      }
 
-    this.traffic.appendMiniMapEntities(this.minimapBuf);
-    this.vehicles.appendMiniMapEntities(this.minimapBuf);
-    this.railway.appendMiniMapEntities(this.minimapBuf);
-    this.matatuNetwork.appendMiniMapEntities(this.minimapBuf);
-    this.aviation.appendMiniMapEntities(this.minimapBuf);
-    this.npcs.appendMiniMapEntities(this.minimapBuf);
+      this.traffic.appendMiniMapEntities(this.minimapBuf);
+      this.vehicles.appendMiniMapEntities(this.minimapBuf);
+      this.railway.appendMiniMapEntities(this.minimapBuf);
+      this.matatuNetwork.appendMiniMapEntities(this.minimapBuf);
+      this.aviation.appendMiniMapEntities(this.minimapBuf);
+      this.npcs.appendMiniMapEntities(this.minimapBuf);
+    } else {
+      this.regions.appendMiniMapEntities(this.minimapBuf, this.echoes);
+    }
 
     const activeObj = this.missions.getActiveObjective();
-    if (activeObj) {
+    if (activeObj && this.echoes.activeRegionId === 'mji_mkuu') {
       this.minimapBuf.push({
         id: 'active_waypoint',
         x: activeObj.targetPos.x,
@@ -4882,6 +4981,24 @@ export class GameEngine {
             hp: this.regionInteractCache.boss.hp,
             maxHp: this.regionInteractCache.boss.maxHp,
             distance: Math.round(this.regionInteractCache.boss.distance * 10) / 10,
+          }
+        : null,
+      nearbyWildlife: this.regionInteractCache.wildlife
+        ? {
+            key: this.regionInteractCache.wildlife.key,
+            species: this.regionInteractCache.wildlife.species,
+            label: this.regionInteractCache.wildlife.label,
+            distance: Math.round(this.regionInteractCache.wildlife.distance * 10) / 10,
+          }
+        : null,
+      nearbyListenObject: this.regionInteractCache.listenObject
+        ? {
+            id: this.regionInteractCache.listenObject.def.id,
+            label: this.regionInteractCache.listenObject.def.label,
+            regionId: this.regionInteractCache.listenObject.def.regionId,
+            memoryText: this.regionInteractCache.listenObject.def.memoryText,
+            energyCost: this.regionInteractCache.listenObject.def.energyCost,
+            distance: Math.round(this.regionInteractCache.listenObject.distance * 10) / 10,
           }
         : null,
       nearbyTravelGate: this.regionInteractCache.travelGate

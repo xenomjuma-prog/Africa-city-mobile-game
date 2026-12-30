@@ -44,6 +44,14 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
             const isCurrent = echoes.activeRegionId === region.id;
             const isUnlocked = region.id === 'mji_mkuu' || echoes.unlockedRegionIds.includes(region.id);
             const rep = echoes.regionReputation[region.id] ?? 0;
+            const repTier =
+              rep >= 30 ? 'Trusted' : rep >= 10 ? 'Welcoming' : rep <= -10 ? 'Wary' : 'Neutral';
+            const frontierLocked = region.isFlashbackOnly && !isUnlocked;
+            const airUnlocked =
+              echoes.unlockedEchoVehicles.includes('plane') ||
+              echoes.unlockedRegionIds.includes('mount_nyota') ||
+              echoes.unlockedRegionIds.includes('nyika') ||
+              echoes.unlockedRegionIds.includes('ziwa_kubwa');
             const discCount = region.locations.filter((l) =>
               echoes.discoveredLocations.includes(l.id)
             ).length;
@@ -51,7 +59,7 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
               ? 'echo_flashback'
               : region.id === 'ziwa_kubwa' || region.id === 'bandari'
               ? 'ferry'
-              : region.actIntroduced >= 3
+              : region.actIntroduced >= 3 && airUnlocked
               ? 'air'
               : 'road';
 
@@ -61,6 +69,8 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
                 className={`rounded-xl border p-4 flex flex-col gap-2.5 ${
                   isCurrent
                     ? 'border-[#f3b444]/80 bg-[#1a2230]'
+                    : frontierLocked
+                    ? 'border-fuchsia-500/20 bg-[#10131b]'
                     : 'border-white/10 bg-[#131a25]'
                 }`}
               >
@@ -85,7 +95,9 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
                     </p>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="text-[10px] uppercase tracking-wider text-white/45">Rep</div>
+                    <div className="text-[10px] uppercase tracking-wider text-white/45">
+                      {repTier}
+                    </div>
                     <div className="font-mono text-xs font-semibold text-amber-300">
                       {rep >= 0 ? `+${rep}` : rep}
                     </div>
@@ -98,7 +110,7 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
                   <span>Weather: {region.weatherPatternLabel}</span>
                   <span>·</span>
                   <span>
-                    Locations {discCount}/{region.locations.length}
+                    Discovered {discCount}/{region.locations.length}
                   </span>
                   {region.isFlashbackOnly && (
                     <>
@@ -116,6 +128,7 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
                       <button
                         key={loc.id}
                         type="button"
+                        disabled={frontierLocked}
                         onClick={() => {
                           onTravel(region.id, discovered ? 'fast_travel' : defaultMode, {
                             x: loc.x,
@@ -123,10 +136,19 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
                           });
                           onClose();
                         }}
-                        className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] border cursor-pointer transition-colors ${
-                          discovered
-                            ? 'border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/5 text-white/60 hover:text-white'
+                        title={
+                          frontierLocked
+                            ? 'Unlock via Heart of the Mountain Echo Stone (Act 5)'
+                            : discovered
+                            ? 'Fast Travel to discovered landmark'
+                            : 'Travel toward landmark'
+                        }
+                        className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] border transition-colors ${
+                          frontierLocked
+                            ? 'border-white/10 bg-white/5 text-white/30 cursor-not-allowed'
+                            : discovered
+                            ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 cursor-pointer'
+                            : 'border-white/10 bg-white/5 text-white/60 hover:text-white cursor-pointer'
                         }`}
                       >
                         <MapPin className="h-2.5 w-2.5" />
@@ -139,20 +161,35 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
                 <div className="mt-auto pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] text-white/45 flex items-center gap-1">
                     {!isUnlocked && <Lock className="h-3 w-3" />}
-                    {isUnlocked ? 'Unlocked' : 'Story Unlock (Free Travel Enabled)'}
+                    {frontierLocked
+                      ? 'Flashback Only · Unlock at Heart of the Mountain (Act 5)'
+                      : isUnlocked
+                      ? rep >= 20
+                        ? 'Unlocked · Ally Rest Bonus'
+                        : 'Unlocked'
+                      : 'Route Available'}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {region.isFlashbackOnly ? (
                       <button
                         type="button"
+                        disabled={frontierLocked}
                         onClick={() => {
                           onTravel(region.id, 'echo_flashback');
                           onClose();
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600/80 hover:bg-fuchsia-500 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                          frontierLocked
+                            ? 'bg-white/10 text-white/40 cursor-not-allowed'
+                            : 'bg-fuchsia-600/80 hover:bg-fuchsia-500 text-white cursor-pointer'
+                        }`}
                       >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>Echo Flashback</span>
+                        {frontierLocked ? (
+                          <Lock className="h-3.5 w-3.5" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        <span>{frontierLocked ? 'Locked Memory' : 'Echo Flashback'}</span>
                       </button>
                     ) : (
                       <>
@@ -186,10 +223,11 @@ export const WorldAtlasModal: React.FC<WorldAtlasModalProps> = ({ echoes, onTrav
                             onTravel(region.id, 'air');
                             onClose();
                           }}
+                          title={airUnlocked ? 'Act 3 Regional Flight' : 'Charter Air Route'}
                           className="inline-flex items-center gap-1 rounded-lg bg-[#e59a24] hover:bg-[#f3b444] px-2.5 py-1.5 text-[11px] font-bold text-[#0d1117] cursor-pointer"
                         >
                           <Plane className="h-3 w-3" />
-                          <span>Fly</span>
+                          <span>{airUnlocked ? 'Air' : 'Fly'}</span>
                         </button>
                       </>
                     )}

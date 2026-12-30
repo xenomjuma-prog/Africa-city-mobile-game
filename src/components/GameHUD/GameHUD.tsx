@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   BusFront,
+  Camera,
   Clock,
   CloudRain,
   Compass,
@@ -19,6 +20,7 @@ import {
   Sun,
   Sunset,
   TrainFront,
+  Waves,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -121,6 +123,8 @@ interface GameHUDProps {
   onSetupCamp?: () => void;
   onUseTravelGate?: () => void;
   onBossAction?: (befriend?: boolean) => void;
+  onPhotographWildlife?: () => void;
+  onListenEcho?: () => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -164,6 +168,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSetupCamp,
   onUseTravelGate,
   onBossAction,
+  onPhotographWildlife,
+  onListenEcho,
 }) => {
   const [hideRotateHint, setHideRotateHint] = useState(false);
   const showTouch = settings.showTouchControls !== 'hidden';
@@ -359,6 +365,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   </button>
                 )}
               </div>
+            )}
+            {hud.nearbyWildlife && onPhotographWildlife && (
+              <button
+                type="button"
+                onClick={onPhotographWildlife}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-cyan-400/70 bg-cyan-950/60 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:border-cyan-300 cursor-pointer"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>Photograph {hud.nearbyWildlife.label}</span>
+              </button>
+            )}
+            {hud.nearbyListenObject && onListenEcho && (
+              <button
+                type="button"
+                onClick={onListenEcho}
+                className="pointer-events-auto self-start mt-0.5 game-surface flex items-center gap-1.5 rounded-md border-violet-400/70 bg-violet-950/60 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:border-violet-300 cursor-pointer"
+              >
+                <Waves className="h-3.5 w-3.5" />
+                <span>
+                  Echo Listen: {hud.nearbyListenObject.label} ({hud.nearbyListenObject.energyCost})
+                </span>
+              </button>
             )}
           </div>
         </div>

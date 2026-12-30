@@ -572,6 +572,8 @@ export default function App() {
             }
           }}
           onBossAction={(befriend) => engineRef.current?.attackNearbyBoss(befriend)}
+          onPhotographWildlife={() => engineRef.current?.photographNearbyWildlife()}
+          onListenEcho={() => engineRef.current?.listenToNearbyEcho()}
         />
       )}
 
