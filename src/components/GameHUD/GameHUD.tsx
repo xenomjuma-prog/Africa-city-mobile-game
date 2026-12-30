@@ -203,6 +203,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               playerYaw={hud.playerYaw}
               entities={hud.minimapEntities}
               buildings={buildings}
+              activeRegionId={hud.activeRegionId}
               onClick={() => onOpenPause('map')}
               size={108}
             />
@@ -221,6 +222,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 />
               </div>
             </div>
+            {hud.activeRegionId && hud.activeRegionId !== 'mji_mkuu' && (
+              <div
+                className="truncate rounded-xs bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-[#f3b444] text-center"
+                style={{ width: 108 }}
+              >
+                {hud.activeRegionName ?? hud.activeRegionId}
+              </div>
+            )}
           </div>
 
           {/* Compact mission objective readout */}

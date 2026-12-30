@@ -705,6 +705,9 @@ export default function App() {
           onBuyVehicle={(type) => engineRef.current!.buyOrSummonVehicle(type)}
           onBuyFood={(id) => engineRef.current!.buyFood(id)}
           onFastTravel={(x, z, label) => engineRef.current?.fastTravelTo(x, z, label)}
+          onTravelRegion={(regionId, travelMode, spawn) => {
+            engineRef.current?.travelToRegion(regionId, travelMode, spawn);
+          }}
         />
       )}
 
@@ -720,6 +723,9 @@ export default function App() {
       {atlasOpen && hud?.echoes && (
         <WorldAtlasModal
           echoes={hud.echoes}
+          playerX={hud.playerX}
+          playerZ={hud.playerZ}
+          playerYaw={hud.playerYaw}
           onTravel={(regionId, travelMode, spawn) => {
             engineRef.current?.travelToRegion(regionId, travelMode, spawn);
           }}

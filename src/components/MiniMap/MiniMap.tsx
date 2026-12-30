@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import type { MiniMapEntity } from '../../game/types';
+import type { MiniMapEntity, RegionId } from '../../game/types';
 import { AIRPORTS, RAIL_SAMPLES } from '../../game/transport/TransportCatalog';
 import { ROAD_COORDS, ROAD_WIDTH } from '../../game/world/CityData';
+import { getRegionById } from '../../game/story/EchoesBibleData';
+import { LOCAL_REGION_GEOGRAPHY } from '../../game/world/regions/RegionalGeography';
 
 interface MiniMapProps {
   playerX: number;
@@ -9,6 +11,7 @@ interface MiniMapProps {
   playerYaw: number;
   entities: MiniMapEntity[];
   buildings: Array<{ x: number; z: number; w: number; d: number; color: string }>;
+  activeRegionId?: RegionId;
   onClick?: () => void;
   size?: number;
 }
@@ -19,6 +22,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   playerYaw,
   entities,
   buildings,
+  activeRegionId = 'mji_mkuu',
   onClick,
   size = 118,
 }) => {
@@ -38,25 +42,109 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Outer savanna backdrop
-    ctx.fillStyle = '#19281e';
-    ctx.fillRect(0, 0, size, size);
-
+    const isOuterRegion = activeRegionId !== 'mji_mkuu';
     const half = size * 0.5;
-    // ~240m across radar (120m radius) so nearby highways, landmarks, and coast read cleanly
-    const scale = 0.45;
+    // Outer regions use slightly wider radar view so roads, water & landmarks read cleanly
+    const scale = isOuterRegion ? 0.52 : 0.45;
 
-    // World -> radar helper (North-up for immediate city legibility)
+    // World -> radar helper (North-up for immediate legibility)
     const wx = (x: number) => half + (x - playerX) * scale;
     const wz = (z: number) => half + (z - playerZ) * scale;
 
-    // Southern Indian Ocean & golden beach strip (scoped cleanly to Pwani Bay x in [-160, 480])
-    ctx.fillStyle = '#0e7490';
-    ctx.fillRect(wx(-160), wz(236), 640 * scale, size - wz(236) + 40);
-    ctx.fillStyle = '#094e63';
-    ctx.fillRect(wx(-160), wz(268), 640 * scale, size - wz(268) + 40);
-    ctx.fillStyle = '#c9b382';
-    ctx.fillRect(wx(-148), wz(222), 388 * scale, 18 * scale);
+    if (isOuterRegion) {
+      const geo = LOCAL_REGION_GEOGRAPHY[activeRegionId];
+      const b = getRegionById(activeRegionId).bounds;
+      ctx.fillStyle = geo.bgColor;
+      ctx.fillRect(0, 0, size, size);
+
+      ctx.fillStyle = geo.landColor;
+      if (geo.landRect) {
+        ctx.fillRect(
+          wx(geo.landRect.x - geo.landRect.w * 0.5),
+          wz(geo.landRect.z - geo.landRect.d * 0.5),
+          geo.landRect.w * scale,
+          geo.landRect.d * scale
+        );
+      } else {
+        ctx.fillRect(wx(b.minX), wz(b.minZ), (b.maxX - b.minX) * scale, (b.maxZ - b.minZ) * scale);
+      }
+
+      if (geo.contours) {
+        for (const ct of geo.contours) {
+          ctx.fillStyle = ct.color;
+          ctx.beginPath();
+          ctx.ellipse(wx(ct.x), wz(ct.z), ct.rx * scale, ct.rz * scale, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      for (const f of geo.forests) {
+        ctx.fillStyle = f.color;
+        ctx.beginPath();
+        ctx.ellipse(wx(f.x), wz(f.z), f.rx * scale, f.rz * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const wa of geo.waters) {
+        ctx.fillStyle = wa.color;
+        ctx.beginPath();
+        ctx.ellipse(wx(wa.x), wz(wa.z), wa.rx * scale, wa.rz * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (wa.stroke) {
+          ctx.strokeStyle = wa.stroke;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+
+      for (const cl of geo.cliffs) {
+        ctx.strokeStyle = cl.color;
+        ctx.lineWidth = Math.max(2, cl.width * scale);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(wx(cl.x1), wz(cl.z1));
+        ctx.lineTo(wx(cl.x2), wz(cl.z2));
+        ctx.stroke();
+      }
+
+      for (const rd of geo.roads) {
+        ctx.strokeStyle = rd.color;
+        ctx.lineWidth = Math.max(2, rd.width * scale);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(wx(rd.x1), wz(rd.z1));
+        ctx.lineTo(wx(rd.x2), wz(rd.z2));
+        ctx.stroke();
+        if (rd.dashedCenter) {
+          ctx.strokeStyle = 'rgba(243, 180, 68, 0.45)';
+          ctx.lineWidth = 0.7;
+          ctx.setLineDash([2.5, 2.5]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      for (const rc of geo.rects) {
+        ctx.fillStyle = rc.color;
+        ctx.fillRect(
+          wx(rc.x - rc.w * 0.5),
+          wz(rc.z - rc.d * 0.5),
+          Math.max(2.5, rc.w * scale),
+          Math.max(2.5, rc.d * scale)
+        );
+      }
+    } else {
+      // Outer savanna backdrop
+      ctx.fillStyle = '#19281e';
+      ctx.fillRect(0, 0, size, size);
+
+      // Southern Indian Ocean & golden beach strip (scoped cleanly to Pwani Bay x in [-160, 480])
+      ctx.fillStyle = '#0e7490';
+      ctx.fillRect(wx(-160), wz(236), 640 * scale, size - wz(236) + 40);
+      ctx.fillStyle = '#094e63';
+      ctx.fillRect(wx(-160), wz(268), 640 * scale, size - wz(268) + 40);
+      ctx.fillStyle = '#c9b382';
+      ctx.fillRect(wx(-148), wz(222), 388 * scale, 18 * scale);
 
     // Connected district ground pads (Original 6 + Nairobi Expansion 4)
     ctx.fillStyle = '#1f2630';
@@ -242,13 +330,14 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       if (rx + rw < 0 || rx > size || rz + rd < 0 || rz > size) continue;
       ctx.fillRect(rx, rz, Math.max(1.5, rw), Math.max(1.5, rd));
     }
+    }
 
     // Entities
-    let waypoint: MiniMapEntity | null = null;
+    const waypoints: MiniMapEntity[] = [];
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
       if (e.kind === 'waypoint') {
-        waypoint = e;
+        waypoints.push(e);
         continue;
       }
       const ex = wx(e.x);
@@ -327,6 +416,14 @@ export const MiniMap: React.FC<MiniMapProps> = ({
         ctx.lineTo(ex - 3.1, ez + 2.8);
         ctx.closePath();
         ctx.fill();
+      } else if (e.kind === 'landmark') {
+        ctx.fillStyle = e.color || '#f3b444';
+        ctx.beginPath();
+        ctx.arc(ex, ez, 3.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0d1117';
+        ctx.lineWidth = 1;
+        ctx.stroke();
       } else if (e.kind === 'npc') {
         ctx.fillStyle = e.color;
         ctx.beginPath();
@@ -338,8 +435,9 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       }
     }
 
-    // Mission Waypoint (clamped to radar rim if far away so player always sees direction)
-    if (waypoint) {
+    // Mission Waypoints / Regional Travel Gates / Bosses (clamped to rim so direction is always visible)
+    for (let wi = 0; wi < waypoints.length; wi++) {
+      const waypoint = waypoints[wi];
       let tx = wx(waypoint.x);
       let tz = wz(waypoint.z);
       const dx = tx - half;
@@ -395,13 +493,13 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     ctx.fillText('N', half, 8.5);
 
     ctx.restore();
-  }, [playerX, playerZ, playerYaw, entities, buildings, size]);
+  }, [playerX, playerZ, playerYaw, entities, buildings, activeRegionId, size]);
 
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label="Open City Map"
+      aria-label={activeRegionId !== 'mji_mkuu' ? 'Open World Map' : 'Open City Map'}
       className="pointer-events-auto relative overflow-hidden rounded-lg border border-white/20 bg-[#111720] shadow-lg focus-visible:outline-2 focus-visible:outline-[#e59a24] cursor-pointer"
       style={{ width: size, height: size }}
     >

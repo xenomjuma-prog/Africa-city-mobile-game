@@ -176,7 +176,7 @@ export const ECHOES_REGIONS: readonly RegionDef[] = [
     travelGates: [
       { id: 'gate_mji_to_nakuru', targetRegionId: 'nakuru', mode: 'road', label: 'Highway West → Nakuru', x: -240, z: -6, },
       { id: 'gate_mji_to_nyota', targetRegionId: 'mount_nyota', mode: 'road', label: 'Highway North → Mount Nyota', x: 0, z: -248 },
-      { id: 'gate_mji_to_nyika', targetRegionId: 'nyika', mode: 'road', label: 'Highway South → The Nyika', x: 0, z: 248 },
+      { id: 'gate_mji_to_nyika', targetRegionId: 'nyika', mode: 'road', label: 'Highway South → The Nyika', x: 0, z: 204 },
       { id: 'gate_mji_to_bandari', targetRegionId: 'bandari', mode: 'road', label: 'Coastal Highway → Bandari', x: 228, z: 180 },
       { id: 'gate_mji_air', targetRegionId: 'ziwa_kubwa', mode: 'air', label: 'MKIA Airport → Regional Flight', x: 328, z: -20 },
     ],

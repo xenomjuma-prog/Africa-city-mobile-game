@@ -14,11 +14,13 @@ import {
   Lock,
   LogOut,
   MapPin,
+  Navigation,
   Plane,
   Play,
   RotateCcw,
   Save,
   Settings,
+  Ship,
   Shirt,
   ShoppingBag,
   Sparkles,
@@ -53,6 +55,12 @@ import {
   STORY_CHAPTERS,
   getRelationshipTier,
 } from '../../game/story/StoryCatalog';
+import { ECHOES_REGIONS, getRegionById } from '../../game/story/EchoesBibleData';
+import { WORLD_REGION_NODES } from '../../game/world/regions/RegionalGeography';
+import {
+  ExpandedWorldMapCanvas,
+  type ExpandedMapViewMode,
+} from '../Echoes/ExpandedWorldMapCanvas';
 import type {
   DecisionId,
   DistrictId,
@@ -63,6 +71,7 @@ import type {
   LandmarkInfo,
   LanguagePreference,
   MissionDef,
+  RegionId,
   VehicleType,
 } from '../../game/types';
 import {
@@ -633,6 +642,11 @@ interface PauseMenuProps {
   onBuyVehicle: (type: VehicleType) => { ok: boolean; message: string };
   onBuyFood: (foodId: string) => { ok: boolean; message: string };
   onFastTravel: (x: number, z: number, label: string) => void;
+  onTravelRegion?: (
+    regionId: RegionId,
+    mode: 'road' | 'ferry' | 'air' | 'echo_flashback' | 'fast_travel',
+    spawnOverride?: { x: number; z: number }
+  ) => void;
 }
 
 export const PauseMenu: React.FC<PauseMenuProps> = ({
@@ -660,12 +674,18 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   onBuyVehicle,
   onBuyFood,
   onFastTravel,
+  onTravelRegion,
 }) => {
   const [tab, setTab] = useState<PauseTab>(initialTab);
   const [shopTab, setShopTab] = useState<ShopSubTab>(initialShopTab);
   const [missionFilter, setMissionFilter] = useState<MissionFilter>('all');
   const [districtFilter, setDistrictFilter] = useState<DistrictId | 'all'>('all');
   const [selectedLandmark, setSelectedLandmark] = useState<LandmarkInfo | null>(null);
+  const [mapMode, setMapMode] = useState<'world' | 'city'>('world');
+  const [selectedWorldRegion, setSelectedWorldRegion] = useState<RegionId>(
+    hud.activeRegionId ?? 'mji_mkuu'
+  );
+  const [expandedViewMode, setExpandedViewMode] = useState<ExpandedMapViewMode>('world');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -1573,8 +1593,281 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
             </div>
           )}
 
-          {/* ===== INTERACTIVE FULL-CITY MAP & DISTRICTS ===== */}
+          {/* ===== INTERACTIVE EXPANDED WORLD & FULL-CITY MAP ===== */}
           {tab === 'map' && (
+            <div className="space-y-4">
+              {/* Top Mode Switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 pb-3">
+                <div className="flex items-center gap-1.5 rounded-lg bg-black/45 p-1 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setMapMode('world')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      mapMode === 'world'
+                        ? 'bg-[#e59a24] text-[#0d1117]'
+                        : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    Expanded World (8 Regions)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMapMode('city')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      mapMode === 'city'
+                        ? 'bg-[#e59a24] text-[#0d1117]'
+                        : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    Mji Mkuu City (10 Districts)
+                  </button>
+                </div>
+                <span className="text-[11px] text-white/55">
+                  Current Region:{' '}
+                  <strong className="text-[#f3b444]">
+                    {hud.activeRegionName ?? getRegionById(hud.activeRegionId ?? 'mji_mkuu').name}
+                  </strong>
+                </span>
+              </div>
+
+              {mapMode === 'world' && hud.echoes ? (() => {
+                const echoes = hud.echoes;
+                const selRegion = getRegionById(selectedWorldRegion);
+                const selNode = WORLD_REGION_NODES[selectedWorldRegion];
+                const isUnlocked =
+                  selRegion.id === 'mji_mkuu' || echoes.unlockedRegionIds.includes(selRegion.id);
+                const frontierLocked = Boolean(selRegion.isFlashbackOnly && !isUnlocked);
+                const rep = echoes.regionReputation[selRegion.id] ?? 0;
+                const airUnlocked =
+                  echoes.unlockedEchoVehicles.includes('plane') ||
+                  echoes.unlockedRegionIds.includes('mount_nyota') ||
+                  echoes.unlockedRegionIds.includes('nyika') ||
+                  echoes.unlockedRegionIds.includes('ziwa_kubwa');
+                const defaultMode = selRegion.isFlashbackOnly
+                  ? 'echo_flashback'
+                  : selRegion.id === 'ziwa_kubwa' || selRegion.id === 'bandari'
+                  ? 'ferry'
+                  : selRegion.actIntroduced >= 3 && airUnlocked
+                  ? 'air'
+                  : 'road';
+
+                return (
+                  <div className="grid gap-4 lg:grid-cols-[1fr_330px]">
+                    <div className="space-y-2.5 min-w-0">
+                      <ExpandedWorldMapCanvas
+                        echoes={echoes}
+                        playerX={hud.playerX}
+                        playerZ={hud.playerZ}
+                        playerYaw={hud.playerYaw}
+                        viewMode={expandedViewMode}
+                        selectedRegionId={selectedWorldRegion}
+                        onSelectRegion={(rid) => setSelectedWorldRegion(rid)}
+                        onSelectLocation={(rid, loc) => {
+                          if (!onTravelRegion) return;
+                          const targetDef = getRegionById(rid);
+                          const locked =
+                            targetDef.isFlashbackOnly &&
+                            rid !== 'mji_mkuu' &&
+                            !echoes.unlockedRegionIds.includes(rid);
+                          if (locked) return;
+                          const disc = echoes.discoveredLocations.includes(loc.id);
+                          onTravelRegion(rid, disc ? 'fast_travel' : defaultMode, {
+                            x: loc.x,
+                            z: loc.z + 5,
+                          });
+                          onClose();
+                        }}
+                        onChangeViewMode={setExpandedViewMode}
+                        heightClass="h-[340px] sm:h-[440px]"
+                      />
+                    </div>
+
+                    <div className="space-y-3 min-w-0">
+                      {/* Selected region card */}
+                      <div className="rounded-lg border border-amber-400/30 bg-[#121923] p-3.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="h-2.5 w-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: selRegion.accentColor }}
+                              />
+                              <h3 className="font-display text-base font-bold text-white leading-tight">
+                                {selRegion.name}
+                              </h3>
+                            </div>
+                            <p className="text-[11px] text-white/55 mt-0.5">
+                              Act {selRegion.actIntroduced} · {selNode.elevationLabel}
+                            </p>
+                          </div>
+                          <span className="font-mono-num text-[11px] text-amber-300">
+                            {rep >= 0 ? `+${rep}` : rep}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-white/75 leading-relaxed">
+                          {selRegion.visualIdentity}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedViewMode(expandedViewMode === 'world' ? 'region' : 'world')
+                            }
+                            className="rounded border border-white/15 bg-white/5 hover:bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white cursor-pointer"
+                          >
+                            {expandedViewMode === 'world'
+                              ? `Open ${selRegion.name} Map`
+                              : 'Back to Country View'}
+                          </button>
+                          {selRegion.id === 'mji_mkuu' && (
+                            <button
+                              type="button"
+                              onClick={() => setMapMode('city')}
+                              className="rounded border border-amber-400/40 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 text-[10px] font-semibold text-amber-200 cursor-pointer"
+                            >
+                              10-District Street Map
+                            </button>
+                          )}
+                        </div>
+                        {/* Fast travel landmarks */}
+                        <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10 max-h-[120px] overflow-y-auto">
+                          {selRegion.locations.map((loc) => {
+                            const disc = echoes.discoveredLocations.includes(loc.id);
+                            return (
+                              <button
+                                key={loc.id}
+                                type="button"
+                                disabled={frontierLocked || !onTravelRegion}
+                                onClick={() => {
+                                  if (!onTravelRegion) return;
+                                  onTravelRegion(selRegion.id, disc ? 'fast_travel' : defaultMode, {
+                                    x: loc.x,
+                                    z: loc.z + 5,
+                                  });
+                                  onClose();
+                                }}
+                                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] border ${
+                                  frontierLocked
+                                    ? 'border-white/10 text-white/30 cursor-not-allowed'
+                                    : loc.enterable
+                                    ? 'border-emerald-400/45 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 cursor-pointer'
+                                    : 'border-white/15 bg-white/5 text-white/75 hover:border-[#e59a24] cursor-pointer'
+                                }`}
+                              >
+                                <MapPin className="h-2.5 w-2.5" />
+                                <span>{loc.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {/* Travel controls */}
+                        {onTravelRegion && (
+                          <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-white/10">
+                            {selRegion.isFlashbackOnly ? (
+                              <button
+                                type="button"
+                                disabled={frontierLocked}
+                                onClick={() => {
+                                  onTravelRegion(selRegion.id, 'echo_flashback');
+                                  onClose();
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-[11px] font-semibold ${
+                                  frontierLocked
+                                    ? 'bg-white/10 text-white/40 cursor-not-allowed'
+                                    : 'bg-fuchsia-600/80 hover:bg-fuchsia-500 text-white cursor-pointer'
+                                }`}
+                              >
+                                {frontierLocked ? <Lock className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
+                                <span>{frontierLocked ? 'Flashback Locked (Act 5)' : 'Echo Flashback'}</span>
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onTravelRegion(selRegion.id, 'road');
+                                    onClose();
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                                >
+                                  <Navigation className="h-3 w-3" />
+                                  <span>Road</span>
+                                </button>
+                                {(selRegion.id === 'ziwa_kubwa' || selRegion.id === 'bandari') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onTravelRegion(selRegion.id, 'ferry');
+                                      onClose();
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md bg-sky-600/80 hover:bg-sky-500 px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                                  >
+                                    <Ship className="h-3 w-3" />
+                                    <span>Ferry</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onTravelRegion(selRegion.id, 'air');
+                                    onClose();
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#e59a24] hover:bg-[#f3b444] px-2.5 py-1.5 text-[11px] font-bold text-[#0d1117] cursor-pointer"
+                                >
+                                  <Plane className="h-3 w-3" />
+                                  <span>{airUnlocked ? 'Air' : 'Fly'}</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* All 8 Regions directory */}
+                      <div className="rounded-lg border border-white/10 bg-white/[0.02] p-2.5 space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-white/50 px-1">
+                          All 8 Regions
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {ECHOES_REGIONS.map((reg) => {
+                            const active = reg.id === selectedWorldRegion;
+                            const here = reg.id === echoes.activeRegionId;
+                            const unl = reg.id === 'mji_mkuu' || echoes.unlockedRegionIds.includes(reg.id);
+                            const lock = Boolean(reg.isFlashbackOnly && !unl);
+                            return (
+                              <button
+                                key={reg.id}
+                                type="button"
+                                onClick={() => setSelectedWorldRegion(reg.id)}
+                                className={`rounded border px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                                  active
+                                    ? 'border-[#f3b444] bg-[#e59a24]/15 text-white'
+                                    : lock
+                                    ? 'border-fuchsia-500/20 bg-black/30 text-white/45'
+                                    : 'border-white/10 bg-black/25 text-white/80 hover:border-white/25'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span
+                                    className="h-2 w-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: reg.accentColor }}
+                                  />
+                                  <span className="text-[9px] font-mono text-white/50">
+                                    {here ? 'HERE' : lock ? 'LOCK' : `A${reg.actIntroduced}`}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 text-[11px] font-semibold truncate">
+                                  {WORLD_REGION_NODES[reg.id].shortLabel}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })() : (
             <div className="grid gap-6 lg:grid-cols-[390px_1fr]">
               {/* Left Column: 2D Canvas Full-City Map + Legend + Selected Pin + Secrets */}
               <div className="space-y-3">
@@ -1886,6 +2179,8 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   })}
                 </div>
               </div>
+            </div>
+              )}
             </div>
           )}
 
